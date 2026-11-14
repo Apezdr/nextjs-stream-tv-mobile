@@ -30,6 +30,8 @@ export interface MobileContentCardData {
   mediaType?: "movie" | "tv";
   link?: string;
   isUnavailable?: boolean;
+  /** Watchlist rows only: the title has left the library. */
+  isLibraryMissing?: boolean;
   isComingSoon?: boolean;
   comingSoonDate?: string | null;
   backdropUrl?: string;

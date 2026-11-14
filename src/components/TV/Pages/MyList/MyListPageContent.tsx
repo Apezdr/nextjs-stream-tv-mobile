@@ -210,8 +210,9 @@ const MyListPageContent = memo(function MyListPageContent() {
       backdropBlurhash: item.backdropBlurhash,
       hdr: item.hdr,
       logo: item.logo,
-      tmdbId: item.tmdbId,
+      tmdbId: item.tmdbId ?? undefined,
       isAvailable: item.isAvailable,
+      libraryMissing: item.libraryMissing,
     }));
   }, []);
 

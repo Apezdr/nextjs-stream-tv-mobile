@@ -102,6 +102,7 @@ const MobileContentList = ({
       seasonNumber: selectedItem.seasonNumber,
       episodeNumber: selectedItem.episodeNumber,
       isUnavailable: selectedItem.isUnavailable,
+      isLibraryMissing: selectedItem.isLibraryMissing,
       isComingSoon: selectedItem.isComingSoon,
       comingSoonDate: selectedItem.comingSoonDate,
       backdrop: selectedItem.backdropUrl,

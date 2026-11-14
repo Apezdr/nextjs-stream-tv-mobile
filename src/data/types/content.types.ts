@@ -21,7 +21,7 @@ export interface WatchHistory {
 // Core media item as returned by the API
 export interface MediaItem {
   id: string;
-  tmdbId?: number;
+  tmdbId?: number | null; // null on watchlist rows for a library title with no TMDB id
   title: string;
   posterURL?: string;
   posterBlurhash?: string; // data:image/png;base64, encoded blurhash for poster
@@ -42,6 +42,7 @@ export interface MediaItem {
   comingSoonDate?: string | null;
   available?: boolean;
   unavailable?: boolean;
+  libraryMissing?: boolean; // Watchlist rows only: the title has left the library
   metadata?: {
     tmdbId?: number;
     tmdb_id?: number;

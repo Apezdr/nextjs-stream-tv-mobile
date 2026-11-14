@@ -43,6 +43,7 @@ const transformMediaItems = (
       item.unavailable === true ||
       item.available === false ||
       (typeof item.link === "string" && item.link.trim().length === 0),
+    isLibraryMissing: item.libraryMissing === true,
     isComingSoon: item.isComingSoon,
     comingSoonDate: item.comingSoonDate,
     logo: item.logo,

@@ -51,6 +51,8 @@ export interface ContentItemData {
   logo?: string;
   year?: string;
   isAvailable?: boolean;
+  /** Watchlist rows only: the title has left the library. */
+  libraryMissing?: boolean;
   isTrailer?: boolean;
   /** Milliseconds, when the row carries it (for the resume bar). */
   duration?: number;
@@ -226,7 +228,9 @@ const ContentItem = ({
 
       {isUnavailableItem && (
         <View style={styles.unavailableOverlay}>
-          <Text style={styles.unavailableText}>Unavailable</Text>
+          <Text style={styles.unavailableText}>
+            {item.libraryMissing ? "No longer in library" : "Unavailable"}
+          </Text>
           {/* {item.tmdbId && (
             <Text style={styles.unavailableSubText}>TMDB #{item.tmdbId}</Text>
           )} */}

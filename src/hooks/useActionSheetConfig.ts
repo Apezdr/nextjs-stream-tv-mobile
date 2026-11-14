@@ -20,6 +20,8 @@ export interface ActionSheetContentData {
   seasonNumber?: number;
   episodeNumber?: number;
   isUnavailable?: boolean;
+  /** The title has left the library; the row keeps its stored title. */
+  isLibraryMissing?: boolean;
   isComingSoon?: boolean;
   comingSoonDate?: string | null;
   backdrop?: string;
@@ -857,7 +859,11 @@ export const useActionSheetConfig = () => {
           : null;
 
       if (contentData.isUnavailable) {
+        const isLibraryMissing = contentData.isLibraryMissing === true;
         const unavailableSubtitle = (() => {
+          if (isLibraryMissing) {
+            return "No longer in the library";
+          }
           if (!contentData.isComingSoon) {
             return "This title is currently unavailable";
           }
@@ -874,10 +880,14 @@ export const useActionSheetConfig = () => {
         return {
           actions: [
             ...(watchlistAction ? [watchlistAction] : []),
-            ...(addToAnotherListAction ? [addToAnotherListAction] : []),
+            // A title that has left the library has nothing to add elsewhere:
+            // `add` refuses a list row's id (400 MISSING_TMDB_ID).
+            ...(addToAnotherListAction && !isLibraryMissing
+              ? [addToAnotherListAction]
+              : []),
             createAction(
               "unavailable-info",
-              "Not Available Yet",
+              isLibraryMissing ? "No Longer in Library" : "Not Available Yet",
               "alert-circle-outline",
               "default",
               () => {},

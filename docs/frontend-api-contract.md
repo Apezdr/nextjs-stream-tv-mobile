@@ -171,7 +171,7 @@ Core unit of every paginated list (`horizontal-list`, genres content, watchlist 
 ```ts
 interface MediaItem {
   id: string;
-  tmdbId?: number;
+  tmdbId?: number | null;        // null on watchlist rows for a library title with no TMDB id (§10.4)
   title: string;
   type: "movie" | "tv";
 
@@ -198,6 +198,7 @@ interface MediaItem {
   comingSoonDate?: string | null;
   available?: boolean;           // legacy alias
   unavailable?: boolean;         // legacy alias
+  libraryMissing?: boolean;      // watchlist rows only: the title has left the library (§10.4)
 
   metadata?: {
     tmdbId?: number;
@@ -1046,6 +1047,35 @@ Query: `tmdbId` / `mediaId`, `mediaType`, optional `playlistId`.
 { success: boolean; action?: "added" | "removed"; message?: string; item?: ... }
 ```
 
+### 10.4 Watchlist items for library titles with no TMDB id
+
+A library title may have no TMDB id. Its watchlist items are keyed on the
+library's own id for the title, and its rows carry `tmdbId: null`.
+
+- Name such a title to `status`, `add`, `toggle` and `remove` by `mediaId`
+  (the row's or the title's `id`) and `mediaType`. Never derive a TMDB id
+  from an `id`: ids are hex strings, and `parseInt("6a4f…", 10)` reads as 6.
+- A row whose title has left the library stays on the list with
+  `isAvailable: false`, `libraryMissing: true`, `link: null`, the title it
+  stored, `thumbnailUrl` set to the stock "not available" image,
+  `thumbnailBlurhash` as stored (raw base64, no `data:` prefix), and `id`
+  set to the list row's own id. `status`, `toggle` and `remove` accept that
+  `id` as `mediaId` within the playlist asked about; `toggle` removes the
+  row. `add` refuses it (400, `MISSING_TMDB_ID`).
+- `libraryMissing` is absent on every other row.
+- A title that is later given a TMDB id has its items moved to the TMDB key
+  by the server; its rows then carry the TMDB id like any other.
+- A refused write answers `{ success: false, error, message, code }`.
+  `message` says what was wrong; `error` is the status text.
+
+This client: with no TMDB id every write sends `mediaId` = the row's `id`
+(`useWatchlistToggle`, `useActionSheetConfig`). The mobile details screen
+stopped parsing the route id as a TMDB id on 2026-11-14. A `libraryMissing`
+row reads "No longer in library" on the TV tile overlay and "No longer in the
+library" / "No Longer in Library" in the mobile action sheet, which also drops
+"Add to another list...". Server change: `feat/watchlist-library-key` in
+`nextjs-stream`, not deployed as of 2026-11-14.
+
 ---
 
 ## 11. Search
@@ -1558,10 +1588,11 @@ Document these so backend changes don’t “fix” the app unexpectedly.
 | `link` | ✅ for playable | | availability | | empty ⇒ unavailable |
 | `hdr` | nice | | | | subtitle chrome |
 | `logo` | nice | | | | |
-| `tmdbId` | | | | ✅ status/toggle | |
+| `tmdbId` | | | | ✅ status/toggle | `null` for a library title with no TMDB id; the client sends `mediaId` instead (§10.4) |
 | `seasonNumber` / `episodeNumber` | recently watched | | ✅ | | |
 | `watchHistory` | | ✅ | | | when flag/default on |
 | `isAvailable` / coming soon | nice | | | | |
+| `libraryMissing` | | | | label | watchlist rows only; the title has left the library (§10.4) |
 | `isTrailer` | nice | | | | badge |
 | `metadata` | optional | | | | overview etc. |
 | `lastWatchedDate` | typed | | | | |
