@@ -520,11 +520,14 @@ export default function MobileMediaInfoPage() {
       (mediaInfo as { tmdbId?: unknown } | undefined)?.tmdbId,
     );
 
+    // The route id is the library's id for the title, never a TMDB id. Parsed
+    // as one, "6a4f…" reads as 6 and the sheet acts on an unrelated title.
+    // With no TMDB id the sheet sends the route id as mediaId instead, which
+    // the server looks up in the library.
     const resolvedTmdbId =
       mediaInfoTmdbId ??
       parseTmdbId(metadata?.tmdbId) ??
-      parseTmdbId(metadata?.tmdb_id) ??
-      parseTmdbId(params.id);
+      parseTmdbId(metadata?.tmdb_id);
 
     if (actionSheetContext === "episode" && selectedEpisode) {
       return {
