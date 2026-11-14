@@ -35,6 +35,7 @@
 16. [Endpoint inventory](#16-endpoint-inventory)
 17. [Known client quirks](#17-known-client-quirks)
 18. [Field usage matrix (MediaItem)](#18-field-usage-matrix-mediaitem)
+19. [Change stamps](#19-change-stamps)
 
 ---
 
@@ -200,22 +201,39 @@ interface MediaItem {
   unavailable?: boolean;         // legacy alias
   libraryMissing?: boolean;      // watchlist rows only: the title has left the library (§10.4)
 
-  metadata?: {
+  metadata?: {                   // row items carry a fixed list; see below
     tmdbId?: number;
     tmdb_id?: number;
     release_date?: string;
     first_air_date?: string;
-    overview?: string;
-    genres?: Array<{ id: number; name: string }>;
+    overview?: string;           // typed, but not on horizontal-list items since 2026-10-23
+    genres?: Array<{ id: number; name: string }>;  // same
     [key: string]: unknown;
   };
 
   episodeNumber?: number;        // recently watched TV
   seasonNumber?: number;
   isTrailer?: boolean;
+  duration?: number;             // milliseconds, when the list row carries it (resume bar, §17 #1)
   watchHistory?: WatchHistory;
 }
 ```
+
+#### `metadata` on list items
+
+`metadata` (optional object). On `horizontal-list` items it holds only `id`,
+`tmdbId`, `tmdb_id`, `release_date`, `first_air_date`, `runtime`, `logo_path`,
+each present when the title has it (server `CARD_METADATA_FIELDS` in
+`src/utils/cardMetadataFields.js`, since the 2026-10-23 release; before that a
+row carried each title's whole TMDB document). Overview, genres and rating are
+not on row items; read them from `/media` or `/banner`. `watchlist-content`
+items carry no `metadata`.
+
+This client reads only `metadata.tmdbId` / `metadata.tmdb_id` from list items,
+as a fallback behind the top-level `tmdbId`. Search results (§11) also read
+`metadata.release_date` / `metadata.first_air_date` for the year. The server
+list is pinned by a test naming each field's reader, so a field this app starts
+reading from row items must be added there first (as with `BANNER_FIELDS`).
 
 #### Dual image keys (required compatibility)
 
@@ -319,7 +337,8 @@ When `true`, the client expects:
 |---|---|
 | `useInfiniteContentList` (home, TV browse) | **Hardcoded `true`** on the wire |
 | TV genre / movies / shows pages | `true` |
-| Mobile genre / movies / shows / my-list | often `false` |
+| Mobile genre / my-list | `false` |
+| Mobile movies/shows tabs (`getContentList`) | **not sent** (§17 #2) |
 | Banner | always `true` |
 | Search body | `true` on both search screens |
 
@@ -332,8 +351,8 @@ When `true`, attach `watchHistory` on list items / media / episodes.
 | Genres content | Yes (`true` by default in service) |
 | Media detail / watch | Yes (`true`) |
 | Watchlist content | Yes (`true` by default) |
-| Mobile movies/shows custom infinite queries | Yes (`true`) |
-| `useInfiniteContentList` | **Callers pass it, but the hook does NOT put it on the query string** (see [quirks](#17-known-client-quirks)) |
+| Mobile movies/shows tabs (`useInfiniteQuery` over `getContentList`) | **No.** The screens pass `true`; the service drops it (§17 #2) |
+| `useInfiniteContentList` | **Yes, always on the wire:** the caller's value, else `true` for `recentlyWatched` and `false` for other types (§17 #1) |
 | `contentService.getContentList` / `useContentList` | **Not sent** |
 
 Backend should still support the flag for all list endpoints; some code paths do send it.
@@ -436,14 +455,14 @@ Primary home / browse carousels and “all movies/shows” grids.
 | `sort` | string | `"id"` | `id` \| `title` \| `date` — see **Sort** below |
 | `sortOrder` | string | `"desc"` | `asc` \| `desc` |
 | `page` | number | `0` | 0-based |
-| `limit` | number | `30` | Home rows often use **20** |
-| `includeWatchHistory` | boolean | — | Optional; see flags |
-| `isTVdevice` | boolean | — | Optional; infinite list hardcodes `true` |
+| `limit` | number | `30` | Mobile home rows **20**, TV home rows **15**, TV Movies/Shows pages **30**, mobile Movies/Shows tabs **20** |
+| `includeWatchHistory` | boolean | — | `useInfiniteContentList` always sends it (§3.2); `getContentList` never does |
+| `isTVdevice` | boolean | — | `useInfiniteContentList` hardcodes `true`; `getContentList` never sends it |
 
 **Example**
 
 ```
-GET /api/authenticated/horizontal-list?type=recentlyWatched&sort=id&sortOrder=desc&page=0&limit=20&isTVdevice=true
+GET /api/authenticated/horizontal-list?type=recentlyWatched&sort=id&sortOrder=desc&page=0&limit=20&isTVdevice=true&includeWatchHistory=true
 ```
 
 #### Sort (`type=movie` and `type=tv`)
@@ -472,15 +491,23 @@ What that means here: the TV browse Movies and TV rows (`sort=title`) are A-Z ac
 
 #### Fields consumed from each item
 
-`id`, `title`, `type`, `posterURL` / `thumbnailUrl`, blurhashes, `backdrop` / `backdropUrl`, `link`, `hdr`, `logo`, `seasonNumber`, `episodeNumber`, availability flags, `isTrailer`, `watchHistory` (when present), `tmdbId` (watchlist).
+`id`, `title`, `type`, `posterURL` / `thumbnailUrl`, `thumbnail` (episode rows),
+`posterBlurhash` / `thumbnailBlurhash`, `backdrop` / `backdropUrl`,
+`backdropBlurhash`, `link`, `hdr`, `logo`, `seasonNumber`, `episodeNumber`,
+`isAvailable` / `available` / `unavailable`, `isComingSoon`, `comingSoonDate`,
+`isTrailer`, `duration` (ms, resume bar), `watchHistory` (when present),
+`tmdbId` with `metadata.tmdbId` / `metadata.tmdb_id` as its fallback (watchlist
+status/toggle, action sheet). Nothing else under `metadata` is read from row
+items (§2.2).
 
 #### Call sites (representative)
 
-| Surface | type | limit | isTVdevice on wire |
-|---|---|---|---|
-| Mobile home rows | recentlyWatched / recentlyAdded / movie / tv | 20 | `true` (via infinite hook) |
-| TV home / movies / shows | same | ~30 | `true` |
-| Mobile movies/shows tabs | movie / tv | varies | often built with `isTVdevice=false` + `includeWatchHistory=true` |
+| Surface | type | limit | isTVdevice on wire | includeWatchHistory on wire |
+|---|---|---|---|---|
+| Mobile home rows (`useInfiniteContentList`) | recentlyWatched / recentlyAdded / movie / tv | 20 | `true` (the hook hardcodes it; the screen's `false` is ignored) | `true` |
+| TV home rows (`useInfiniteContentList`) | same | 15 | `true` | `true` for recentlyWatched, `false` for the rest |
+| TV Movies / Shows pages (`useInfiniteContentList`) | movie / tv | 30 | `true` | `false` |
+| Mobile Movies / Shows tabs (`getContentList`) | movie / tv | 20 | not sent | not sent (the screen passes `true`; the service drops it) |
 
 ---
 
@@ -1537,8 +1564,9 @@ Response: **iCal string** (`text` / string body).
 
 ### Declared but secondary / admin
 
-Defined in `API_ENDPOINTS` for completeness; not primary browse UI:
+Defined in `API_ENDPOINTS` for completeness unless noted; not primary browse UI:
 
+- Change stamps: `GET /api/authenticated/changes` (§19). Live since 2026-10-23; not called by this client yet, and not in `API_ENDPOINTS`.
 - Notifications: `/api/authenticated/notifications`, `.../mark-read`, `.../dismiss` (keys exist; no UI yet). Server behaviour to design against, from the frontend's checkpoint-B hand-off (2026-10-17):
   - A sync run with more than 5 new titles sends one digest instead of per-title notices: `type: 'new_content'`, `subtype: 'new_content_digest'`, `actionUrl: '/list'`, `data.contentType: 'digest'`, `data.movieCount` / `episodeCount` / `showCount`, `data.items` (at most 24, movies first then shows, each sorted by title: `kind` `movie`|`show`, `title` for display, `originalTitle` to navigate on, `posterURL` or null, `newEpisodes` on shows) and `data.moreCount` for the titles left out (show as "+N more"). Build the app route from `kind` + `originalTitle`; `href` is the web app's path. Until a digest view exists, show it like any notification (title, message).
   - Other new-content notices keep their shape: up to 5 movies per notice, one notice per show. Their movie links are `/list/movie/<originalTitle>`; the old `/list/movies/...` returned 404.
@@ -1552,7 +1580,7 @@ Defined in `API_ENDPOINTS` for completeness; not primary browse UI:
 
 Document these so backend changes don’t “fix” the app unexpectedly.
 
-1. **`useInfiniteContentList` always sends `isTVdevice=true`** and forwards `includeWatchHistory` (defaulting to true for `recentlyWatched`). Continue Watching cards draw a resume bar from `watchHistory` when the row also carries `duration` (ms) or `progressPercent`.
+1. **`useInfiniteContentList` always sends `isTVdevice=true`** and always sends `includeWatchHistory` (the caller's value, else `true` for `recentlyWatched` and `false` otherwise). Continue Watching cards draw a resume bar from `watchHistory` when the row also carries `duration` (ms) or `progressPercent`.
 
 2. **`contentService.getContentList` / non-infinite `useContentList`** only send `type, sort, sortOrder, page, limit` — no device/history flags.
 
@@ -1591,11 +1619,67 @@ Document these so backend changes don’t “fix” the app unexpectedly.
 | `tmdbId` | | | | ✅ status/toggle | `null` for a library title with no TMDB id; the client sends `mediaId` instead (§10.4) |
 | `seasonNumber` / `episodeNumber` | recently watched | | ✅ | | |
 | `watchHistory` | | ✅ | | | when flag/default on |
+| `duration` | | ✅ | | | ms; the resume bar needs it with `watchHistory` (§17 #1, #7) |
 | `isAvailable` / coming soon | nice | | | | |
 | `libraryMissing` | | | | label | watchlist rows only; the title has left the library (§10.4) |
 | `isTrailer` | nice | | | | badge |
-| `metadata` | optional | | | | overview etc. |
+| `metadata` | | | | fallback for `tmdbId` | `tmdbId` / `tmdb_id` fallback only; row items carry the fixed list in §2.2 |
 | `lastWatchedDate` | typed | | | | |
+
+---
+
+## 19. Change stamps
+
+### `GET /api/authenticated/changes`
+
+Live since the 2026-10-23 server release (nextjs-stream main `6cffde8`, image
+`membersolo/nextjs-stream:2026.10.23`). **This client does not call it yet.**
+
+One request returns an opaque stamp per list. Repeat a list request only when
+its stamp differs from the one seen when that list was last loaded. A poll costs
+the session check plus memory reads (11–17 ms measured over the internet); no
+list is built. Bearer auth like every `/api/authenticated` route;
+`Cache-Control: no-store`.
+
+```json
+{
+  "horizontal-list": {
+    "recentlyWatched": "e5bd73cc.4.12", "recentlyAdded": "e5bd73cc.12", "movie": "e5bd73cc.12",
+    "tv": "e5bd73cc.12", "all": "e5bd73cc.12", "recommendations": "e5bd73cc.4.12", "playlist": "e5bd73cc.3.12"
+  },
+  "watchlist-content": "e5bd73cc.3.12",
+  "banner": "e5bd73cc.12",
+  "home-rows": "e5bd73cc.1.3"
+}
+```
+
+| Stamp | Moves when |
+|---|---|
+| `horizontal-list.recentlyWatched`, `.recommendations` | your own playback writes (every `updatePlayback`, cast playback, a validation flip), or the library |
+| `horizontal-list.recentlyAdded`, `.movie`, `.tv`, `.all`, `banner` | the library: a sync that changed titles, an admin media edit, a wipe |
+| `horizontal-list.playlist`, `watchlist-content` | any playlist or watchlist write by anyone (add, remove, toggle, move, share, sort, reorder, delete, Coming Soon), or the library |
+| `home-rows` | your home-row settings, or any playlist write |
+
+- **Compare stamps for equality only;** their contents mean nothing.
+- **One `playlist` stamp covers every playlist row,** and one `watchlist-content` stamp covers every playlist page.
+- **A row fetched with `includeWatchHistory=true` also changes with your playback,** so follow `recentlyWatched` as well as its own stamp.
+- **Every stamp changes when the server restarts.** Expect one refetch of everything then.
+- **When the library stamp moves, the server has already expired its cached list windows,** so the refetch returns the new rows, never a stale copy.
+- **Conditional requests still apply.** `horizontal-list` and `banner` answer `If-None-Match` with 304, so a refetch of an unchanged list sends no body.
+
+#### Where this client would use it (not adopted yet)
+
+My List polls `watchlist-content` today: TV every 15 s
+(`MyListPageContent.tsx`), mobile every 5 s (`my-list.tsx`), both with
+`refetchIntervalInBackground: true`, so the polls go on while the app is in the
+background. `watchlist-content` sends no ETag, so each poll builds and sends the
+whole page. The server team's suggested replacement, which is how the desktop
+web app already works (one `/changes` poll every 4 s while its home screen is
+visible, rows refetched only when their stamp moved, nothing while minimized):
+
+1. Poll `/changes` at the same interval while My List is on screen.
+2. Refetch the playlist pages only when `watchlist-content` differs from the stamp seen at the last load.
+3. Stop polling while the app is in the background.
 
 ---
 
