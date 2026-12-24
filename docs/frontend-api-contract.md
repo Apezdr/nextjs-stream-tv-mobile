@@ -1309,7 +1309,9 @@ Client behavior (both watch screens, `useDirectPlayInfo`):
 Related client source policy (app-local, not server contract; the
 authoritative statement is `FRONTEND_PLAYBACK_REQUIREMENTS.md` §11.1 and
 `src/utils/qualityTiers.ts`): on every native platform **Auto** (default) is
-the `?direct=1` master, **Original** is the `?direct=only` master, **Direct
+the `?direct=1` master (on Android the bare master when the Original rung is
+Dolby Vision and the device cannot show it, §11.1 item 10), **Original** is
+the `?direct=only` master, **Direct
 Play** (Android only) is `/stream/{key}/file` when `file.available` and the
 device does not veto it, and **Transcoded only** is the bare master.
 Heartbeat `videoId` stays the canonical un-suffixed `videoURL` (quirk #8).

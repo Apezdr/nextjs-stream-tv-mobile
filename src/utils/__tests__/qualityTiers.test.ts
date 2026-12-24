@@ -923,6 +923,22 @@ describe("resolveTierSourceURL with a range", () => {
     ).toBe("https://t.example.com/stream/abc/file");
   });
 
+  it("leaves the Original rung out of Auto when told to, and touches no other tier", () => {
+    const resolve = (tier: "auto" | "original" | "transcode") =>
+      resolveTierSourceURL(
+        `${MASTER}?token=x`,
+        tier,
+        OFFERED,
+        "android-tv",
+        null,
+        "pq",
+        false,
+      );
+    expect(resolve("auto")).toBe(`${MASTER}?token=x&range=pq`);
+    expect(resolve("transcode")).toBe(`${MASTER}?token=x&range=pq`);
+    expect(resolve("original")).toBe(`${MASTER}?token=x&direct=only`);
+  });
+
   it("ignores the range off Android and when none was resolved", () => {
     expect(
       resolveTierSourceURL(MASTER, "auto", OFFERED, "apple-tv", null, "pq"),

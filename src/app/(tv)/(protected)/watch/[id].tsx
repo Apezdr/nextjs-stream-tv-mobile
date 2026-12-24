@@ -48,7 +48,7 @@ import { describeActiveQuality } from "@/src/utils/qualityTiers";
 import { applyResumePosition } from "@/src/utils/resumeGuard";
 import { isAdaptiveStreamURL } from "@/src/utils/streamType";
 import { canonicalVideoId, isFileTierURL } from "@/src/utils/streamUrls";
-import { videoSourceFor } from "@/src/utils/videoRange";
+import { isDolbyVisionSource, videoSourceFor } from "@/src/utils/videoRange";
 import { patchWatchHistoryPosition } from "@/src/utils/watchProgress";
 
 export default function WatchPage() {
@@ -179,6 +179,7 @@ export default function WatchPage() {
     notifySourceReplacedRef,
     playbackSource: effectiveVideoData?.playbackSource ?? null,
     videoRange,
+    sourceIsDolbyVision: isDolbyVisionSource(effectiveVideoData),
   });
 
   const playbackSourceURL = quality.activeSourceURL;
@@ -642,6 +643,7 @@ export default function WatchPage() {
               newEpisodeData,
               useQualityPreferencesStore.getState().enhancedAutoPlayback,
             ),
+            isDolbyVisionSource(newEpisodeData),
           );
           await player.replaceAsync(videoSourceFor(nextSourceURL));
           // Tell the hook we swapped the source ourselves, so its drift effect

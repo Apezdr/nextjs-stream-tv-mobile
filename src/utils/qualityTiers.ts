@@ -7,7 +7,9 @@
 //
 // Four tiers:
 //   auto        `?direct=1` master — ABR across the ladder AND the Original
-//               rung when it is offered. The default.
+//               rung when it is offered. The default. On Android a Dolby
+//               Vision Original this device cannot show is left out: the
+//               default master instead (videoRange.autoWithholdsOriginal).
 //   original    `?direct=only` master — the Original rung pinned (one
 //               variant, nothing to adapt to), server-picked audio. No ABR.
 //   directplay  `/file` — the untouched container, every original track,
@@ -373,7 +375,7 @@ export function resolveAvailableTiers(
  * The player-source URL for a tier, given the canonical master URL the API
  * delivered. A pinned tier the title or device cannot take resolves to the
  * next tier that behaves closest to it, never to a URL that lies about what
- * it plays.
+ * it plays. `autoOriginal: false` leaves the Original rung out of Auto.
  */
 export function resolveTierSourceURL(
   masterURL: string,
@@ -382,6 +384,7 @@ export function resolveTierSourceURL(
   platformClass: PlatformClass,
   caps?: DeviceDecodeCapabilities | null,
   range?: StreamVideoRange | null,
+  autoOriginal: boolean = true,
 ): string {
   // Defensive: the default master must never carry a stray `direct` param,
   // whatever the API delivered.
@@ -398,7 +401,10 @@ export function resolveTierSourceURL(
   // Auto — and any pinned tier this title cannot take: the ?direct=1 master
   // is the ladder plus the Original rung when offered, identical to the
   // default master otherwise.
-  return withRange(withDirectParam(masterURL), range, platformClass);
+  const autoURL = autoOriginal
+    ? withDirectParam(masterURL)
+    : stripDirectParam(masterURL);
+  return withRange(autoURL, range, platformClass);
 }
 
 // The ABR masters carry the range the device negotiated (Android only in
