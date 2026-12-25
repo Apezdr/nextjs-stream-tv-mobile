@@ -307,6 +307,12 @@ const MobileVideoControls = memo(
     const setPreferredLanguage = useSubtitlePreferencesStore(
       (s) => s.setPreferredLanguage,
     );
+    const subtitleOpacity = useSubtitlePreferencesStore(
+      (s) => s.subtitleOpacity,
+    );
+    const setSubtitleOpacity = useSubtitlePreferencesStore(
+      (s) => s.setSubtitleOpacity,
+    );
 
     // Caption selection state - use undefined to distinguish from user selecting "Off" (null)
     const [selectedCaptionLanguage, setSelectedCaptionLanguageRaw] = useState<
@@ -847,6 +853,7 @@ const MobileVideoControls = memo(
             selectedCaptionLanguage={selectedCaptionLanguage}
             selectedSubtitleStyle={selectedSubtitleStyle}
             selectedSubtitleBackground={selectedSubtitleBackground}
+            selectedSubtitleOpacity={subtitleOpacity}
             // The docked strip is roughly a third of the screen's height.
             scale={isDocked ? 0.55 : 1}
           />
@@ -1182,6 +1189,8 @@ const MobileVideoControls = memo(
                   onSubtitleStyleChange={setSelectedSubtitleStyle}
                   selectedSubtitleBackground={selectedSubtitleBackground}
                   onSubtitleBackgroundChange={setSelectedSubtitleBackground}
+                  selectedSubtitleOpacity={subtitleOpacity}
+                  onSubtitleOpacityChange={setSubtitleOpacity}
                   onShowControls={showControls}
                   open={captionPickerOpen}
                   onOpenChange={setCaptionPickerOpen}

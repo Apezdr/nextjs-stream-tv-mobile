@@ -180,6 +180,12 @@ const StandaloneVideoControls = memo(
     const setPreferredLanguage = useSubtitlePreferencesStore(
       (s) => s.setPreferredLanguage,
     );
+    const subtitleOpacity = useSubtitlePreferencesStore(
+      (s) => s.subtitleOpacity,
+    );
+    const setSubtitleOpacity = useSubtitlePreferencesStore(
+      (s) => s.setSubtitleOpacity,
+    );
 
     // Caption selection state - use undefined to distinguish from user selecting "Off" (null)
     const [selectedCaptionLanguage, setSelectedCaptionLanguageRaw] = useState<
@@ -700,6 +706,7 @@ const StandaloneVideoControls = memo(
           selectedCaptionLanguage={selectedCaptionLanguage}
           selectedSubtitleStyle={selectedSubtitleStyle}
           selectedSubtitleBackground={selectedSubtitleBackground}
+          selectedSubtitleOpacity={subtitleOpacity}
         />
         <Animated.View
           style={[
@@ -1003,6 +1010,8 @@ const StandaloneVideoControls = memo(
                           onSubtitleBackgroundChange={
                             setSelectedSubtitleBackground
                           }
+                          selectedSubtitleOpacity={subtitleOpacity}
+                          onSubtitleOpacityChange={setSubtitleOpacity}
                           onActivityReset={resetActivityTimer}
                           // Trap DOWN only when there's no carousel below to
                           // navigate to.

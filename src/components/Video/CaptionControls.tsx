@@ -15,6 +15,11 @@ import {
 
 import { Colors } from "@/src/constants/Colors";
 import { useDimensions } from "@/src/hooks/useDimensions";
+import {
+  DEFAULT_SUBTITLE_OPACITY,
+  SUBTITLE_OPACITY_OPTIONS,
+  formatSubtitleOpacity,
+} from "@/src/stores/subtitlePreferencesStore";
 
 interface CaptionTrack {
   srcLang: string;
@@ -66,6 +71,9 @@ interface CaptionControlsProps {
   onSubtitleStyleChange?: (style: SubtitleStyle) => void;
   selectedSubtitleBackground?: SubtitleBackgroundOption;
   onSubtitleBackgroundChange?: (background: SubtitleBackgroundOption) => void;
+  // How opaque the caption is drawn (0-1), text and background together.
+  selectedSubtitleOpacity?: number;
+  onSubtitleOpacityChange?: (opacity: number) => void;
   onActivityReset?: () => void;
   // Forwarded to the wrapping TVFocusGuideView's trapFocusDown prop. Set true
   // when there's nothing below to navigate to (focus should stay in captions);
@@ -183,6 +191,8 @@ const CaptionControls = memo(
     onSubtitleStyleChange,
     selectedSubtitleBackground,
     onSubtitleBackgroundChange,
+    selectedSubtitleOpacity = DEFAULT_SUBTITLE_OPACITY,
+    onSubtitleOpacityChange,
     onActivityReset,
     trapFocusDown = true,
     trapFocusRight = true,
@@ -217,6 +227,14 @@ const CaptionControls = memo(
         onActivityReset?.();
       },
       [onSubtitleBackgroundChange, onActivityReset],
+    );
+
+    const handleOpacitySelect = useCallback(
+      (opacity: number) => {
+        onSubtitleOpacityChange?.(opacity);
+        onActivityReset?.();
+      },
+      [onSubtitleOpacityChange, onActivityReset],
     );
 
     const toggleMoreOptions = useCallback(() => {
@@ -628,6 +646,52 @@ const CaptionControls = memo(
                       ]}
                       showsVerticalScrollIndicator={false}
                     >
+                      {/* Opacity Section: one row of choices. The guide
+                          spans the row, so UP/DOWN from the full-width rows
+                          around it lands on the choice last focused. */}
+                      <View style={styles.sectionHeader}>
+                        <Text style={styles.sectionTitle}>Opacity</Text>
+                      </View>
+                      <TVFocusGuideView autoFocus style={styles.opacityRow}>
+                        {SUBTITLE_OPACITY_OPTIONS.map((opacity) => {
+                          const isSelected =
+                            opacity === selectedSubtitleOpacity;
+                          return (
+                            <Pressable
+                              key={opacity}
+                              style={({ focused, pressed }) => [
+                                styles.opacityOption,
+                                isSelected && styles.opacityOptionSelected,
+                                focused && styles.opacityOptionFocused,
+                                pressed && styles.captionButtonPressed,
+                              ]}
+                              onPress={() => handleOpacitySelect(opacity)}
+                              focusable={true}
+                              isTVSelectable
+                              accessibilityLabel={`Caption opacity ${formatSubtitleOpacity(opacity)}`}
+                              accessibilityState={{ selected: isSelected }}
+                            >
+                              {isSelected && (
+                                <Ionicons
+                                  name="checkmark"
+                                  size={14}
+                                  color={Colors.dark.videoControlIconColor}
+                                />
+                              )}
+                              <Text
+                                style={[
+                                  styles.opacityOptionText,
+                                  isSelected &&
+                                    styles.captionButtonTextSelected,
+                                ]}
+                              >
+                                {formatSubtitleOpacity(opacity)}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </TVFocusGuideView>
+
                       {/* Background Options Section */}
                       <View style={styles.sectionHeader}>
                         <Text style={styles.sectionTitle}>Background</Text>
@@ -704,6 +768,7 @@ const CaptionControls = memo(
                                   backgroundColor:
                                     selectedSubtitleBackground?.backgroundColor ||
                                     Colors.dark.videoControlBackgroundPreviewBg,
+                                  opacity: selectedSubtitleOpacity,
                                 },
                               ]}
                             >
@@ -901,6 +966,45 @@ const styles = StyleSheet.create({
 
   moreOptionsButton: {
     minWidth: 70,
+  },
+
+  // Opacity choices: one row of equal-width buttons
+  opacityOption: {
+    alignItems: "center",
+    backgroundColor: Colors.dark.videoControlCaptionButtonBg,
+    borderColor: Colors.dark.transparentBorder,
+    borderRadius: 8,
+    borderWidth: 2,
+    flex: 1,
+    flexDirection: "row",
+    gap: 4,
+    justifyContent: "center",
+    paddingVertical: 8,
+  },
+
+  opacityOptionFocused: {
+    backgroundColor: Colors.dark.videoControlButtonFocusedBg,
+    borderColor: Colors.dark.videoControlButtonFocusedBorder,
+  },
+
+  opacityOptionSelected: {
+    backgroundColor: Colors.dark.videoControlButtonSelectedBg,
+  },
+
+  opacityOptionText: {
+    color: Colors.dark.whiteText,
+    fontSize: 14,
+    fontWeight: "500",
+    textAlign: "center",
+  },
+
+  opacityRow: {
+    borderBottomColor: Colors.dark.videoControlOptionBorder,
+    borderBottomWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
   },
 
   popoverHeader: {

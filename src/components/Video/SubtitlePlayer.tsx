@@ -6,6 +6,7 @@ import { SubtitleStyle, SubtitleBackgroundOption } from "./CaptionControls";
 
 import { loadCaptionCues } from "@/src/data/services/captionService";
 import { CaptionClockSource, useCaptionCue } from "@/src/hooks/useCaptionCue";
+import { resolveSubtitleOpacity } from "@/src/stores/subtitlePreferencesStore";
 import { CaptionCue } from "@/src/utils/captionCues";
 
 interface CaptionTrack {
@@ -27,6 +28,11 @@ interface SubtitlePlayerProps {
   selectedSubtitleStyle?: SubtitleStyle;
   selectedSubtitleBackground?: SubtitleBackgroundOption;
   /**
+   * How opaque the caption is drawn, 0-1 (default 1). Applies to the whole
+   * caption: its text, shadow and border, and the background behind it.
+   */
+  selectedSubtitleOpacity?: number;
+  /**
    * Multiplier on the caption's size, padding and bottom offset. The
    * caption styles were sized for a video that has the whole screen; over
    * the portrait watch page's 16:9 strip they cover half the picture.
@@ -47,6 +53,7 @@ const SubtitlePlayer = memo(
     selectedCaptionLanguage,
     selectedSubtitleStyle,
     selectedSubtitleBackground,
+    selectedSubtitleOpacity,
     scale = 1,
   }: SubtitlePlayerProps) => {
     const subtitleUrl =
@@ -85,9 +92,15 @@ const SubtitlePlayer = memo(
           padding: Math.round(styles.subtitleText.padding * scale),
           backgroundColor:
             selectedSubtitleBackground?.backgroundColor || "transparent",
+          opacity: resolveSubtitleOpacity(selectedSubtitleOpacity),
         },
       ];
-    }, [selectedSubtitleStyle, selectedSubtitleBackground, scale]);
+    }, [
+      selectedSubtitleStyle,
+      selectedSubtitleBackground,
+      selectedSubtitleOpacity,
+      scale,
+    ]);
     const edge = Math.round(styles.subtitleContainer.bottom * scale);
     // Honour the cue's position (ASS {\an8} / VTT line:): top-anchored cues
     // sit at the top edge, middle ones centre on the picture.

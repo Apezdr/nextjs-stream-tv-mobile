@@ -12,6 +12,11 @@ import {
 
 import { Colors } from "@/src/constants/Colors";
 import { useDimensions } from "@/src/hooks/useDimensions";
+import {
+  DEFAULT_SUBTITLE_OPACITY,
+  SUBTITLE_OPACITY_OPTIONS,
+  formatSubtitleOpacity,
+} from "@/src/stores/subtitlePreferencesStore";
 
 interface CaptionTrack {
   srcLang: string;
@@ -63,6 +68,9 @@ interface MobileCaptionControlsProps {
   onSubtitleStyleChange?: (style: SubtitleStyle) => void;
   selectedSubtitleBackground?: SubtitleBackgroundOption;
   onSubtitleBackgroundChange?: (background: SubtitleBackgroundOption) => void;
+  // How opaque the caption is drawn (0-1), text and background together.
+  selectedSubtitleOpacity?: number;
+  onSubtitleOpacityChange?: (opacity: number) => void;
   onShowControls?: () => void; // Mobile-specific: show controls when user interacts
   // Optional controlled visibility of the language sheet, so chrome elsewhere
   // (the watch page's details panel) can open the same picker. Left
@@ -168,6 +176,8 @@ const MobileCaptionControls = memo(
     onSubtitleStyleChange,
     selectedSubtitleBackground,
     onSubtitleBackgroundChange,
+    selectedSubtitleOpacity = DEFAULT_SUBTITLE_OPACITY,
+    onSubtitleOpacityChange,
     onShowControls,
     open,
     onOpenChange,
@@ -207,6 +217,14 @@ const MobileCaptionControls = memo(
         onShowControls?.();
       },
       [onSubtitleBackgroundChange, onShowControls],
+    );
+
+    const handleOpacitySelect = useCallback(
+      (opacity: number) => {
+        onSubtitleOpacityChange?.(opacity);
+        onShowControls?.();
+      },
+      [onSubtitleOpacityChange, onShowControls],
     );
 
     const toggleMoreLanguages = useCallback(() => {
@@ -530,6 +548,45 @@ const MobileCaptionControls = memo(
               </View>
 
               <ScrollView style={styles.modalScrollView}>
+                {/* Opacity Section: one row of choices. The row claims
+                    its own touches, so a tap that lands between two
+                    choices does not fall through to the overlay and close
+                    the sheet. */}
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>Opacity</Text>
+                </View>
+                <View
+                  style={styles.opacityRow}
+                  onStartShouldSetResponder={() => true}
+                >
+                  {SUBTITLE_OPACITY_OPTIONS.map((opacity) => {
+                    const isSelected = opacity === selectedSubtitleOpacity;
+                    return (
+                      <TouchableOpacity
+                        key={opacity}
+                        style={[
+                          styles.opacityOption,
+                          isSelected && styles.opacityOptionSelected,
+                        ]}
+                        onPress={() => handleOpacitySelect(opacity)}
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Caption opacity ${formatSubtitleOpacity(opacity)}`}
+                        accessibilityState={{ selected: isSelected }}
+                      >
+                        <Text
+                          style={[
+                            styles.opacityOptionText,
+                            isSelected && styles.opacityOptionTextSelected,
+                          ]}
+                        >
+                          {formatSubtitleOpacity(opacity)}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
                 {/* Background Options Section */}
                 <View style={styles.sectionHeader}>
                   <Text style={styles.sectionTitle}>Background</Text>
@@ -595,6 +652,7 @@ const MobileCaptionControls = memo(
                             backgroundColor:
                               selectedSubtitleBackground?.backgroundColor ||
                               "rgba(0, 0, 0, 0.8)",
+                            opacity: selectedSubtitleOpacity,
                           },
                         ]}
                       >
@@ -798,6 +856,36 @@ const styles = StyleSheet.create({
   },
   settingsCheckmark: {
     marginLeft: 8,
+  },
+
+  // Opacity choices: one row of equal-width buttons
+  opacityRow: {
+    borderBottomColor: "rgba(255, 255, 255, 0.05)",
+    borderBottomWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+  },
+  opacityOption: {
+    alignItems: "center",
+    backgroundColor: "rgba(255, 255, 255, 0.1)",
+    borderRadius: 20,
+    flex: 1,
+    justifyContent: "center",
+    minHeight: 44, // Touch target size
+  },
+  opacityOptionSelected: {
+    backgroundColor: Colors.dark.brandPrimary,
+  },
+  opacityOptionText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "500",
+    textAlign: "center",
+  },
+  opacityOptionTextSelected: {
+    fontWeight: "600",
   },
 
   // Background Preview
