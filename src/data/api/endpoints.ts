@@ -19,6 +19,8 @@ export const API_ENDPOINTS = {
     MEDIA: "/api/authenticated/media",
     DIRECT_INFO: "/api/authenticated/media/direct-info",
     SUBTITLES: "/api/authenticated/subtitles",
+    // State of a caption generation job: `${CAPTION_JOBS}/<jobId>` (contract §13.1)
+    CAPTION_JOBS: "/api/authenticated/captions/jobs",
     THUMBNAILS: "/api/authenticated/thumbnails",
     CHAPTER: "/api/authenticated/chapter",
     BANNER: "/api/authenticated/banner",

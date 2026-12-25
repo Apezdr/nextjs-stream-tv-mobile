@@ -12,18 +12,18 @@ import {
 
 import { Colors } from "@/src/constants/Colors";
 import { useDimensions } from "@/src/hooks/useDimensions";
+import { useCaptionGenerationStore } from "@/src/stores/captionGenerationStore";
 import {
   DEFAULT_SUBTITLE_OPACITY,
   SUBTITLE_OPACITY_OPTIONS,
   formatSubtitleOpacity,
 } from "@/src/stores/subtitlePreferencesStore";
-
-interface CaptionTrack {
-  srcLang: string;
-  url: string;
-  lastModified: string;
-  sourceServerId: string;
-}
+import {
+  CaptionTracks,
+  captionChipLabel,
+  captionChipLabels,
+  captionGenerationDetail,
+} from "@/src/utils/autoCaptions";
 
 export interface SubtitleStyle {
   id: string;
@@ -61,7 +61,7 @@ export interface SubtitleBackgroundOption {
 }
 
 interface MobileCaptionControlsProps {
-  captionURLs?: Record<string, CaptionTrack>;
+  captionURLs?: CaptionTracks;
   selectedCaptionLanguage?: string | undefined | null;
   onCaptionLanguageChange?: (language: string | null) => void;
   selectedSubtitleStyle?: SubtitleStyle;
@@ -194,13 +194,36 @@ const MobileCaptionControls = memo(
     );
     const [showStyleSettings, setShowStyleSettings] = useState(false);
 
+    // Tracks the server is generating, or could not: their chip and their
+    // row in the language list say so.
+    const generationByUrl = useCaptionGenerationStore((state) => state.byUrl);
+    const generationOf = useCallback(
+      (language: string) => {
+        const url = captionURLs?.[language]?.url;
+        return url ? generationByUrl[url] : undefined;
+      },
+      [captionURLs, generationByUrl],
+    );
+
     const handleCaptionLanguageSelect = useCallback(
       (language: string | null) => {
+        // Choosing the track that is already on tries it again when its
+        // generation failed (the store ignores this for any other track).
+        if (language !== null && language === selectedCaptionLanguage) {
+          const url = captionURLs?.[language]?.url;
+          if (url) useCaptionGenerationStore.getState().retry(url);
+        }
         onCaptionLanguageChange?.(language);
         setShowMoreLanguages(false);
         onShowControls?.();
       },
-      [onCaptionLanguageChange, onShowControls, setShowMoreLanguages],
+      [
+        onCaptionLanguageChange,
+        onShowControls,
+        setShowMoreLanguages,
+        selectedCaptionLanguage,
+        captionURLs,
+      ],
     );
 
     const handleStyleSelect = useCallback(
@@ -270,46 +293,25 @@ const MobileCaptionControls = memo(
         label: "Off",
         language: null,
         onPress: () => handleCaptionLanguageSelect(null),
-        isSelected: selectedCaptionLanguage === null,
+        // Null is "turned off"; undefined is "no track was picked for this
+        // title". Either way no captions are showing.
+        isSelected: selectedCaptionLanguage == null,
       });
 
-      // Add up to 2 languages for main controls, prioritizing English and Spanish
-      const prioritizedLanguages: string[] = [];
-      const preferredLanguages = ["en", "english", "es", "spanish", "español"];
-
-      // First, add preferred languages if available
-      availableLanguages.forEach((language) => {
-        if (
-          preferredLanguages.some((pref) =>
-            language.toLowerCase().includes(pref.toLowerCase()),
-          ) &&
-          prioritizedLanguages.length < 2
-        ) {
-          prioritizedLanguages.push(language);
-        }
-      });
-
-      // Then fill remaining slots with other languages
-      availableLanguages.forEach((language) => {
-        if (
-          !prioritizedLanguages.includes(language) &&
-          prioritizedLanguages.length < 2
-        ) {
-          prioritizedLanguages.push(language);
-        }
-      });
-
-      // Add the prioritized languages to buttons
-      prioritizedLanguages.forEach((language) => {
-        buttons.push({
-          id: language,
-          type: "caption",
-          label: language,
-          language: language,
-          onPress: () => handleCaptionLanguageSelect(language),
-          isSelected: selectedCaptionLanguage === language,
-        });
-      });
+      // Up to 2 languages on the row (English and Spanish first, and always
+      // the selected one); the rest are under "More".
+      captionChipLabels(availableLanguages, selectedCaptionLanguage).forEach(
+        (language) => {
+          buttons.push({
+            id: language,
+            type: "caption",
+            label: captionChipLabel(language, generationOf(language)),
+            language: language,
+            onPress: () => handleCaptionLanguageSelect(language),
+            isSelected: selectedCaptionLanguage === language,
+          });
+        },
+      );
 
       // Add More button only if there are more than 2 languages
       const additionalLanguages = availableLanguages.slice(2);
@@ -337,6 +339,7 @@ const MobileCaptionControls = memo(
       toggleMoreLanguages,
       toggleStyleSettings,
       handleCaptionLanguageSelect,
+      generationOf,
     ]);
 
     const renderButton = useCallback(
@@ -475,13 +478,13 @@ const MobileCaptionControls = memo(
                 <TouchableOpacity
                   style={[
                     styles.modalOption,
-                    selectedCaptionLanguage === null &&
+                    selectedCaptionLanguage == null &&
                       styles.modalOptionSelected,
                   ]}
                   onPress={() => handleCaptionLanguageSelect(null)}
                 >
                   <View style={styles.modalOptionContent}>
-                    {selectedCaptionLanguage === null && (
+                    {selectedCaptionLanguage == null && (
                       <Ionicons
                         name="checkmark"
                         size={20}
@@ -494,29 +497,41 @@ const MobileCaptionControls = memo(
                 </TouchableOpacity>
 
                 {/* All Available Languages */}
-                {availableLanguages.map((language) => (
-                  <TouchableOpacity
-                    key={language}
-                    style={[
-                      styles.modalOption,
-                      selectedCaptionLanguage === language &&
-                        styles.modalOptionSelected,
-                    ]}
-                    onPress={() => handleCaptionLanguageSelect(language)}
-                  >
-                    <View style={styles.modalOptionContent}>
-                      {selectedCaptionLanguage === language && (
-                        <Ionicons
-                          name="checkmark"
-                          size={20}
-                          color="#FFFFFF"
-                          style={styles.modalCheckmark}
-                        />
-                      )}
-                      <Text style={styles.modalOptionText}>{language}</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
+                {availableLanguages.map((language) => {
+                  const detail = captionGenerationDetail(
+                    generationOf(language),
+                  );
+                  return (
+                    <TouchableOpacity
+                      key={language}
+                      style={[
+                        styles.modalOption,
+                        selectedCaptionLanguage === language &&
+                          styles.modalOptionSelected,
+                      ]}
+                      onPress={() => handleCaptionLanguageSelect(language)}
+                    >
+                      <View style={styles.modalOptionContent}>
+                        {selectedCaptionLanguage === language && (
+                          <Ionicons
+                            name="checkmark"
+                            size={20}
+                            color="#FFFFFF"
+                            style={styles.modalCheckmark}
+                          />
+                        )}
+                        <View style={styles.modalOptionLabels}>
+                          <Text style={styles.modalOptionText}>{language}</Text>
+                          {detail !== null && (
+                            <Text style={styles.settingsOptionDescription}>
+                              {detail}
+                            </Text>
+                          )}
+                        </View>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
               </ScrollView>
             </View>
           </TouchableOpacity>
@@ -803,6 +818,10 @@ const styles = StyleSheet.create({
   modalOptionContent: {
     alignItems: "center",
     flexDirection: "row",
+  },
+  // A track's name with, under it, what the track is doing.
+  modalOptionLabels: {
+    flexShrink: 1,
   },
   modalOptionText: {
     color: "#FFFFFF",
