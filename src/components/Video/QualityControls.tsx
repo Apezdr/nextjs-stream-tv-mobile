@@ -162,15 +162,19 @@ const QualityControls = memo(
                         focusable={!unavailable}
                         disabled={unavailable}
                       >
-                        <View style={styles.qualityButtonContent}>
-                          {isSelected && (
-                            <Ionicons
-                              name="checkmark"
-                              size={16}
-                              color="#fff"
-                              style={styles.checkmark}
-                            />
-                          )}
+                        <View style={styles.optionRow}>
+                          {/* A fixed slot for the tick, so a description
+                              that fills the row never runs under it and
+                              every label starts at the same x. */}
+                          <View style={styles.checkSlot}>
+                            {isSelected && (
+                              <Ionicons
+                                name="checkmark"
+                                size={16}
+                                color="#fff"
+                              />
+                            )}
+                          </View>
                           <View style={styles.optionTextColumn}>
                             <Text
                               style={[
@@ -210,9 +214,9 @@ const QualityControls = memo(
 );
 
 const styles = StyleSheet.create({
-  checkmark: {
-    position: "absolute",
-    right: "94%",
+  checkSlot: {
+    paddingTop: 1,
+    width: 24,
   },
 
   closeButton: {
@@ -240,6 +244,11 @@ const styles = StyleSheet.create({
     paddingRight: 20,
   },
 
+  optionRow: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+  },
+
   optionSubtext: {
     color: Colors.dark.videoControlSecondaryTextColor,
     fontSize: 12,
@@ -247,7 +256,7 @@ const styles = StyleSheet.create({
   },
 
   optionTextColumn: {
-    flexShrink: 1,
+    flex: 1,
   },
 
   popoverHeader: {
