@@ -38,6 +38,7 @@ import {
 import { getDisplayHdrTypes } from "@/src/utils/videoDiagnostics";
 import { videoFormatOf } from "@/src/utils/videoFormat";
 import {
+  autoAwaitsDolbyVisionVerdict,
   autoWithholdsOriginal,
   dolbyVisionPreference,
   hasDolbyVisionPreference,
@@ -53,6 +54,13 @@ import {
 // hold playback hostage to minutes of keyframe derivation.
 const VERDICT_WAIT_MS = 5000;
 
+// How long Auto holds a Dolby Vision title on a Dolby Vision display for the
+// verdict (autoAwaitsDolbyVisionVerdict) before it opens on the HDR10 ladder
+// as it did before. The verdict request starts with the media payload and
+// was measured landing 0.2 to 0.5 s after it, so the wait is rarely felt;
+// the bound covers a slow answer and a title the server is still deriving.
+export const DOLBY_VISION_VERDICT_WAIT_MS = 2000;
+
 // If a switched-to source is still not playable this long after the swap,
 // descend a tier (§8's "first attempt recovery, then drop a tier" policy for
 // user-initiated switches).
@@ -67,6 +75,11 @@ interface Options {
   /** Canonical master URL from the API (NOT a tier-mutated URL). */
   videoURL: string | null;
   directPlayInfo: DirectPlayInfo | null | undefined;
+  /**
+   * The verdict request answered with an error (a pending 504 included), so
+   * no verdict arrives inside a short wait. Ends the Dolby Vision wait early.
+   */
+  verdictUnavailable?: boolean;
   /** Stable per-title key (qualityPrefMediaKey), null while unknown. */
   mediaKey: string | null;
   /** True on cellular (mobile screens); TV passes false. */
@@ -92,9 +105,10 @@ interface Options {
 
 export interface QualityTierController {
   /**
-   * False until the initial tier can be resolved (preferences hydrated, plus
-   * the bounded verdict wait). Watch screens must not create the player
-   * before this is true.
+   * False until the first source can be resolved: preferences hydrated, plus
+   * a bounded verdict wait for a pinned preference or for Auto on a Dolby
+   * Vision title the display can show. Watch screens must not create the
+   * player before this is true.
    */
   sourceReady: boolean;
   /** The URL the player should hold right now for the active tier. */
@@ -109,13 +123,26 @@ export interface QualityTierController {
   /**
    * Resolve + pin the source for a NEW item's master URL (episode switch).
    * Master-level tiers carry over; Android "original" demotes to auto — the
-   * old file's verdict cannot authorize the new file's /file tier.
+   * old file's verdict cannot authorize the new file's /file tier. Pass the
+   * new item's own verdict when `episodeAwaitsVerdict` asked for it, so Auto
+   * can carry and pin its Dolby Vision Original.
    */
   applyEpisodeSource: (
     masterURL: string,
     range?: StreamVideoRange | null,
     sourceIsDolbyVision?: boolean,
+    info?: DirectPlayInfo | null,
   ) => string;
+  /**
+   * Whether a switch to an item with this range and payload should first
+   * wait (DOLBY_VISION_VERDICT_WAIT_MS at most) for that item's verdict and
+   * hand it to `applyEpisodeSource`: the first open's rule, for the tier the
+   * switch lands on.
+   */
+  episodeAwaitsVerdict: (
+    range: StreamVideoRange | null,
+    sourceIsDolbyVision: boolean,
+  ) => boolean;
   tiers: QualityTierOption[];
   activeTier: QualityTierId;
   /**
@@ -162,6 +189,7 @@ export interface QualityTierController {
 export function useQualityTier({
   videoURL,
   directPlayInfo,
+  verdictUnavailable = false,
   mediaKey,
   isCellular = false,
   playerRef,
@@ -240,23 +268,29 @@ export function useQualityTier({
   // Original rung this display and decoder can take. Once a descent dropped
   // it for this item, it stays dropped until the item changes.
   const dvDroppedRef = useRef(false);
-  const registerSourcePolicy = useCallback((url: string) => {
-    const policy = dvDroppedRef.current
-      ? null
-      : dolbyVisionPreference({
-          url,
-          originalOffered: !!infoRef.current?.hls?.offered,
-          supplementalCodecs: infoRef.current?.hls?.supplementalCodecs,
-          dolbyVisionProfiles: capsRef.current.dolbyVisionProfiles,
-          displayHdrTypes: getDisplayHdrTypes(),
-        });
-    setSourcePolicy(url, policy);
-    if (policy) {
-      console.log(
-        `[useQualityTier] Preferring Dolby Vision on ${describeStreamTier(url)}`,
-      );
-    }
-  }, []);
+  const registerSourcePolicy = useCallback(
+    (
+      url: string,
+      info: DirectPlayInfo | null | undefined = infoRef.current,
+    ) => {
+      const policy = dvDroppedRef.current
+        ? null
+        : dolbyVisionPreference({
+            url,
+            originalOffered: !!info?.hls?.offered,
+            supplementalCodecs: info?.hls?.supplementalCodecs,
+            dolbyVisionProfiles: capsRef.current.dolbyVisionProfiles,
+            displayHdrTypes: getDisplayHdrTypes(),
+          });
+      setSourcePolicy(url, policy);
+      if (policy) {
+        console.log(
+          `[useQualityTier] Preferring Dolby Vision on ${describeStreamTier(url)}`,
+        );
+      }
+    },
+    [],
+  );
 
   const hasHydrated = useQualityPreferencesStore((s) => s.hasHydrated);
   const globalDefault = useQualityPreferencesStore((s) => s.globalDefault);
@@ -314,12 +348,62 @@ export function useQualityTier({
     return () => clearTimeout(timer);
   }, [hasHydrated, needsProbe, probeAnswered]);
 
+  // The source the first open resolved (see the pin below). Declared here
+  // because the Dolby Vision wait only ever holds that first open.
+  const pinnedSourceRef = useRef<string | null>(null);
+
+  // Auto on a Dolby Vision title the display can show: hold the first open
+  // for the verdict, bounded. Opened without it, the master leaves the
+  // Original rung out and the title plays HDR10 for the whole session,
+  // because nothing reloads when the verdict lands. Only before the pin: a
+  // later item without a verdict (the TV's in-place episode switch) must
+  // never take the source away from the player.
+  const awaitsDolbyVision =
+    pinnedSourceRef.current === null &&
+    !dataSaverActive &&
+    storedTier === "auto" &&
+    autoAwaitsDolbyVisionVerdict({
+      platformClass,
+      range: videoRange,
+      sourceIsDolbyVision,
+      dolbyVisionProfiles,
+      displayHdrTypes: getDisplayHdrTypes(),
+    });
+  // Answered once the verdict is in, along with the decoders' profile list
+  // when the verdict has a Dolby Vision rung to pin; or once the request
+  // failed, since a retry cannot land inside the wait.
+  const dolbyVisionAnswered =
+    verdictUnavailable ||
+    (directPlayInfo !== undefined &&
+      (!directPlayInfo?.hls?.supplementalCodecs ||
+        dolbyVisionProfiles !== null));
+  const [dolbyVisionWaitExpired, setDolbyVisionWaitExpired] = useState(false);
+  useEffect(() => {
+    if (!hasHydrated || !awaitsDolbyVision || dolbyVisionAnswered) return;
+    const timer = setTimeout(
+      () => setDolbyVisionWaitExpired(true),
+      DOLBY_VISION_VERDICT_WAIT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [hasHydrated, awaitsDolbyVision, dolbyVisionAnswered]);
+  // When the wait began, for the one log line that says what it cost.
+  const dolbyVisionWaitStartRef = useRef<number | null>(null);
+  if (
+    hasHydrated &&
+    awaitsDolbyVision &&
+    !dolbyVisionAnswered &&
+    dolbyVisionWaitStartRef.current === null
+  ) {
+    dolbyVisionWaitStartRef.current = Date.now();
+  }
+
   const sourceReady =
     hasHydrated &&
     (!needsVerdict ||
       verdictWaitExpired ||
       (directPlayInfo !== undefined &&
-        (!needsProbe || probeAnswered || probeWaitExpired)));
+        (!needsProbe || probeAnswered || probeWaitExpired))) &&
+    (!awaitsDolbyVision || dolbyVisionAnswered || dolbyVisionWaitExpired);
 
   // Freeze the initial tier at the first sourceReady render — the same
   // pin-once idiom as useOptimizedVideoPlayer's pinnedSourceRef. A verdict
@@ -365,7 +449,6 @@ export function useQualityTier({
   // transitions: this pin, selectTier, applyEpisodeSource, and the
   // withdrawn-verdict demotion below (which goes through selectTier's
   // position-preserving choreography).
-  const pinnedSourceRef = useRef<string | null>(null);
   if (
     pinnedSourceRef.current === null &&
     sourceReady &&
@@ -381,6 +464,12 @@ export function useQualityTier({
     );
     // The player builds its source from this URL in the same render.
     registerSourcePolicy(pinnedSourceRef.current);
+    if (dolbyVisionWaitStartRef.current !== null) {
+      console.log(
+        `[useQualityTier] Waited ${Date.now() - dolbyVisionWaitStartRef.current} ms for the Dolby Vision verdict (${dolbyVisionAnswered ? "answered" : "timed out"})`,
+      );
+      dolbyVisionWaitStartRef.current = null;
+    }
   }
   const [overrideSourceURL, setOverrideSourceURL] = useState<string | null>(
     null,
@@ -397,6 +486,7 @@ export function useQualityTier({
       masterURL: string,
       range: StreamVideoRange | null = null,
       nextIsDolbyVision: boolean = false,
+      info: DirectPlayInfo | null = null,
     ): string => {
       // The verdict is per FILE — the previous episode's verdict cannot
       // authorize the next one's /file tier. Master-level tiers (Apple,
@@ -415,14 +505,39 @@ export function useQualityTier({
       sourceIsDolbyVisionRef.current = nextIsDolbyVision;
       dvDroppedRef.current = false;
       pendingMasterRef.current = canonicalVideoId(masterURL);
-      const target = resolveSourceURL(masterURL, tier, null, null, range);
-      // No verdict for the new item yet, so no DV preference can apply here;
-      // clearing keeps a stale one for a reused URL from leaking in.
-      setSourcePolicy(target, null);
+      // With the new item's verdict (episodeAwaitsVerdict), Auto can carry
+      // and pin its Dolby Vision Original. Only the decoders' profile list
+      // goes with it: the format answers in `caps` are for the old item.
+      // Without a verdict the payload decides and no preference can apply,
+      // and registering then clears a stale one left for a reused URL.
+      const target = resolveSourceURL(
+        masterURL,
+        tier,
+        info,
+        info
+          ? { dolbyVisionProfiles: capsRef.current.dolbyVisionProfiles }
+          : null,
+        range,
+      );
+      registerSourcePolicy(target, info);
       setOverrideSourceURL(target);
       return target;
     },
-    [resolveSourceURL],
+    [resolveSourceURL, registerSourcePolicy],
+  );
+
+  const episodeAwaitsVerdict = useCallback(
+    (range: StreamVideoRange | null, nextIsDolbyVision: boolean): boolean =>
+      // A pinned tier demotes to Auto on a switch; the ladder stays put.
+      activeTierRef.current !== "transcode" &&
+      autoAwaitsDolbyVisionVerdict({
+        platformClass,
+        range,
+        sourceIsDolbyVision: nextIsDolbyVision,
+        dolbyVisionProfiles: capsRef.current.dolbyVisionProfiles,
+        displayHdrTypes: getDisplayHdrTypes(),
+      }),
+    [platformClass],
   );
 
   // Catch-up for a videoURL that changed outside the engine's transitions —
@@ -669,6 +784,7 @@ export function useQualityTier({
     activeSourceURL,
     positionHintRef,
     applyEpisodeSource,
+    episodeAwaitsVerdict,
     tiers,
     activeTier,
     selectTier: selectTierInternal,

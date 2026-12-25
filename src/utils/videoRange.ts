@@ -309,6 +309,44 @@ export function isDolbyVisionSource(
   );
 }
 
+export interface AutoVerdictWaitInput {
+  platformClass: PlatformClass;
+  /** The range Auto's master will ask for. */
+  range: StreamVideoRange | null;
+  /** `isDolbyVisionSource` of the payload. */
+  sourceIsDolbyVision: boolean;
+  /** The decoders' advertised DV profiles; null until probed. */
+  dolbyVisionProfiles: number[] | null | undefined;
+  displayHdrTypes: number[] | null | undefined;
+}
+
+/**
+ * Whether Auto is worth holding briefly for the verdict before it opens
+ * (Android only): the payload calls the file Dolby Vision, the master will be
+ * `pq` and the display shows Dolby Vision. Only the verdict says whether the
+ * server offers the Original rung and in which profile, and
+ * `dolbyVisionPreference` needs both to pin it. Opened without the verdict,
+ * the title plays the HDR10 ladder for the whole session
+ * (`autoWithholdsOriginal`), since nothing reloads when the verdict lands.
+ * Decoders known to advertise no Dolby Vision profile leave nothing to wait
+ * for.
+ */
+export function autoAwaitsDolbyVisionVerdict(
+  input: AutoVerdictWaitInput,
+): boolean {
+  if (
+    input.platformClass !== "android" &&
+    input.platformClass !== "android-tv"
+  ) {
+    return false;
+  }
+  if (!input.sourceIsDolbyVision || input.range !== "pq") return false;
+  if (!input.displayHdrTypes?.includes(HDR_TYPE_DOLBY_VISION)) return false;
+  return (
+    input.dolbyVisionProfiles == null || input.dolbyVisionProfiles.length > 0
+  );
+}
+
 export interface AutoOriginalInput {
   platformClass: PlatformClass;
   /** The range Auto's master will ask for. */
