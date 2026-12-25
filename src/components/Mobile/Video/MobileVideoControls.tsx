@@ -840,7 +840,9 @@ const MobileVideoControls = memo(
         {/* Subtitle Player - positioned above controls */}
         {showCaptionControls && (
           <SubtitlePlayer
-            currentTime={currentTime}
+            // Nothing here is visible behind the mini player, so the
+            // caption clock rests until the watch page is back.
+            player={hidden ? null : player}
             captionURLs={videoInfo?.captionURLs}
             selectedCaptionLanguage={selectedCaptionLanguage}
             selectedSubtitleStyle={selectedSubtitleStyle}

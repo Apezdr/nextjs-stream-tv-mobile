@@ -1,10 +1,14 @@
 import {
+  CAPTION_MIN_CHECK_MS,
+  CAPTION_RESYNC_MS,
+  captionCheckDelayMs,
   captionMarkupCensus,
   cueAt,
   cueTextAt,
   parseCaptionCues,
   parseCaptionTimestamp,
   parseCueLineRuns,
+  secondsToCueChange,
   stripCueMarkup,
 } from "../captionCues";
 
@@ -155,6 +159,52 @@ describe("cueAt / cueTextAt", () => {
     expect(cueTextAt(cues, 30)).toBe("");
     expect(cueAt(cues, 66)?.text).toBe("Second line one\nSecond line two");
     expect(cueAt([], 1)).toBeNull();
+  });
+});
+
+describe("secondsToCueChange", () => {
+  // 1–4 s and 65.5–67.25 s.
+  const cues = parseCaptionCues(VTT);
+  it("counts down to the start of the next cue when none is showing", () => {
+    expect(secondsToCueChange(cues, 0.25)).toBeCloseTo(0.75);
+    expect(secondsToCueChange(cues, 60)).toBeCloseTo(5.5);
+  });
+  it("counts down to the end of the cue that is showing", () => {
+    expect(secondsToCueChange(cues, 1)).toBeCloseTo(3);
+    expect(secondsToCueChange(cues, 3.9)).toBeCloseTo(0.1);
+    expect(secondsToCueChange(cues, 4)).toBe(0);
+  });
+  it("stops at a cue that starts before the showing one ends", () => {
+    const overlapping = parseCaptionCues(
+      "00:00:01.000 --> 00:00:05.000\nA\n\n00:00:03.000 --> 00:00:06.000\nB\n",
+    );
+    expect(secondsToCueChange(overlapping, 2)).toBeCloseTo(1);
+  });
+  it("is endless after the last cue and for a file without cues", () => {
+    expect(secondsToCueChange(cues, 70)).toBe(Infinity);
+    expect(secondsToCueChange([], 1)).toBe(Infinity);
+  });
+});
+
+describe("captionCheckDelayMs", () => {
+  const cues = parseCaptionCues(VTT);
+  it("aims just past a boundary that is closer than the resync interval", () => {
+    // 100 ms before the first cue starts.
+    const delay = captionCheckDelayMs(cues, 0.9, true);
+    expect(delay).toBeGreaterThanOrEqual(100);
+    expect(delay).toBeLessThanOrEqual(110);
+  });
+  it("falls back to the resync interval when the boundary is far off", () => {
+    expect(captionCheckDelayMs(cues, 10, true)).toBe(CAPTION_RESYNC_MS);
+    expect(captionCheckDelayMs(cues, 70, true)).toBe(CAPTION_RESYNC_MS);
+    expect(captionCheckDelayMs([], 0, true)).toBe(CAPTION_RESYNC_MS);
+  });
+  it("never spins: a boundary already reached still waits the minimum", () => {
+    expect(captionCheckDelayMs(cues, 4, true)).toBe(CAPTION_MIN_CHECK_MS);
+  });
+  it("uses the resync interval while the position is not moving", () => {
+    // Paused 10 ms before a cue: waiting for the boundary would never end.
+    expect(captionCheckDelayMs(cues, 0.99, false)).toBe(CAPTION_RESYNC_MS);
   });
 });
 
