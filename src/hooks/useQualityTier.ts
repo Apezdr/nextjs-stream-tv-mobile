@@ -57,9 +57,11 @@ const VERDICT_WAIT_MS = 5000;
 // How long Auto holds a Dolby Vision title on a Dolby Vision display for the
 // verdict (autoAwaitsDolbyVisionVerdict) before it opens on the HDR10 ladder
 // as it did before. The verdict request starts with the media payload and
-// was measured landing 0.2 to 0.5 s after it, so the wait is rarely felt;
-// the bound covers a slow answer and a title the server is still deriving.
-export const DOLBY_VISION_VERDICT_WAIT_MS = 2000;
+// usually lands within half a second of it, so the wait is rarely felt. It
+// can be much slower: one episode switch on a SHIELD waited 1.5 s. Missing
+// the bound costs the title Dolby Vision for the whole session, so the bound
+// leaves room above that.
+export const DOLBY_VISION_VERDICT_WAIT_MS = 4000;
 
 // If a switched-to source is still not playable this long after the swap,
 // descend a tier (§8's "first attempt recovery, then drop a tier" policy for
