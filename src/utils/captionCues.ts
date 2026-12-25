@@ -307,6 +307,61 @@ export function cueAt(
   return null;
 }
 
+/**
+ * Seconds from `time` until the caption on screen has to change: the end
+ * of the cue showing, or the start of the next cue, whichever comes first.
+ * Infinity after the last cue.
+ */
+export function secondsToCueChange(
+  cues: readonly CaptionCue[],
+  time: number,
+): number {
+  // The first cue that starts after `time`.
+  let low = 0;
+  let high = cues.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (cues[mid].start > time) high = mid;
+    else low = mid + 1;
+  }
+  const toNextStart = low < cues.length ? cues[low].start - time : Infinity;
+  const showing = cueAt(cues, time);
+  const toEnd = showing ? showing.end - time : Infinity;
+  return Math.min(toNextStart, toEnd);
+}
+
+/**
+ * The longest the caption clock goes without reading the player's position.
+ * A seek, a stall or a resume moves the position without warning, so this is
+ * also how stale a caption can be after one.
+ */
+export const CAPTION_RESYNC_MS = 250;
+/** The shortest gap between two reads, so a run of tiny cues cannot spin. */
+export const CAPTION_MIN_CHECK_MS = 20;
+// A timer that fires a hair early would read a position still short of the
+// boundary and have to go round again.
+const CAPTION_BOUNDARY_SLACK_MS = 5;
+
+/**
+ * How long to wait before reading the player's position again: until the
+ * caption has to change when that is near, the resync interval otherwise.
+ * `advancing` is false when the position has not moved since the last read
+ * (paused or buffering), where waiting for a boundary would never end.
+ */
+export function captionCheckDelayMs(
+  cues: readonly CaptionCue[],
+  time: number,
+  advancing: boolean,
+): number {
+  if (!advancing) return CAPTION_RESYNC_MS;
+  const toChange =
+    secondsToCueChange(cues, time) * 1000 + CAPTION_BOUNDARY_SLACK_MS;
+  return Math.min(
+    CAPTION_RESYNC_MS,
+    Math.max(CAPTION_MIN_CHECK_MS, Math.ceil(toChange)),
+  );
+}
+
 /** The text showing at `time`, or "" when no cue covers it. */
 export function cueTextAt(cues: readonly CaptionCue[], time: number): string {
   return cueAt(cues, time)?.text ?? "";

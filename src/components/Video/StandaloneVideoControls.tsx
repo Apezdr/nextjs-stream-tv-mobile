@@ -695,7 +695,7 @@ const StandaloneVideoControls = memo(
     return (
       <View style={styles.flex1}>
         <SubtitlePlayer
-          currentTime={currentTime}
+          player={player}
           captionURLs={videoInfo?.captionURLs}
           selectedCaptionLanguage={selectedCaptionLanguage}
           selectedSubtitleStyle={selectedSubtitleStyle}

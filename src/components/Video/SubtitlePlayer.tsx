@@ -5,7 +5,8 @@ import { StyleSheet, Text, View } from "react-native";
 import { SubtitleStyle, SubtitleBackgroundOption } from "./CaptionControls";
 
 import { loadCaptionCues } from "@/src/data/services/captionService";
-import { CaptionCue, cueAt } from "@/src/utils/captionCues";
+import { CaptionClockSource, useCaptionCue } from "@/src/hooks/useCaptionCue";
+import { CaptionCue } from "@/src/utils/captionCues";
 
 interface CaptionTrack {
   srcLang: string;
@@ -15,7 +16,12 @@ interface CaptionTrack {
 }
 
 interface SubtitlePlayerProps {
-  currentTime: number;
+  /**
+   * The player whose position picks the cue. Read directly (see
+   * useCaptionCue), not through the once-a-second `timeUpdate` event the
+   * controls draw from.
+   */
+  player: CaptionClockSource | null | undefined;
   captionURLs?: Record<string, CaptionTrack>;
   selectedCaptionLanguage?: string | null;
   selectedSubtitleStyle?: SubtitleStyle;
@@ -31,12 +37,12 @@ interface SubtitlePlayerProps {
 /**
  * Draws the caption cue for the player's current time over the video.
  * Loads the selected language's file once through the authenticated client
- * (see captionService) and looks the cue up per time tick; the cues are
- * kept across ticks, so a re-render never refetches.
+ * (see captionService); the cues are kept, so a re-render never refetches.
+ * The cue comes from useCaptionCue, which redraws this only when it changes.
  */
 const SubtitlePlayer = memo(
   ({
-    currentTime,
+    player,
     captionURLs,
     selectedCaptionLanguage,
     selectedSubtitleStyle,
@@ -61,7 +67,7 @@ const SubtitlePlayer = memo(
       };
     }, [subtitleUrl]);
 
-    const cue = useMemo(() => cueAt(cues, currentTime), [cues, currentTime]);
+    const cue = useCaptionCue(subtitleUrl ? player : null, cues);
 
     // Use selected style and apply the selected background to textStyle.backgroundColor
     const textStyle = useMemo(() => {
