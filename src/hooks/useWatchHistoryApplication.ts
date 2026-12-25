@@ -14,6 +14,14 @@ export type WatchHistoryStatus =
 interface UseWatchHistoryApplicationParams {
   player: VideoPlayer | null;
   videoData: MediaDetailsResponse | null;
+  /**
+   * True until `player` is the one that will play this content: the content
+   * is still loading, OR the screen has not given the player its source yet.
+   * Until the source resolves, `useVideoPlayer` hands out a placeholder with
+   * no source and builds a NEW player the moment the source arrives, so a
+   * position applied before then is applied to an object about to be thrown
+   * away, and the title plays from 0:00.
+   */
   contentLoading: boolean;
 }
 
@@ -53,24 +61,33 @@ export function useWatchHistoryApplication({
   contentLoading,
 }: UseWatchHistoryApplicationParams): UseWatchHistoryApplicationReturn {
   const [status, setStatus] = useState<WatchHistoryStatus>("loading");
-  // The identity the resume position was last applied for, and how it went.
-  // Keyed by identity rather than a boolean so a loader refetch of the SAME
-  // episode (the 150 ms post-switch refetch, a focus refresh) does not reset
-  // and re-seek — that was the visible jump-back after every episode switch.
+  // The identity the resume position was last applied for, the player it was
+  // applied to, and how it went. Keyed by identity rather than a boolean so a
+  // loader refetch of the SAME episode (the 150 ms post-switch refetch, a
+  // focus refresh) does not reset and re-seek — that was the visible
+  // jump-back after every episode switch. Keyed by player as well because a
+  // position only exists on the player it was applied to: if the instance is
+  // replaced, the new one starts at 0:00 and has to be given the position
+  // again, or the heartbeat writes that near-zero position over the saved one.
   const appliedRef = useRef<{
     key: string;
+    player: VideoPlayer | null;
     status: "success" | "failed";
   } | null>(null);
   const resumeGuardRef = useRef<(() => void) | null>(null);
+  // The latest application. One that is still inside its settle delay when a
+  // newer one starts (the player was replaced meanwhile) must not record
+  // itself over the newer one.
+  const applySeqRef = useRef(0);
 
   // Track content changes
   useEffect(() => {
     const key = identityOf(videoData);
     const applied = appliedRef.current;
 
-    if (key && applied?.key === key) {
-      // Already applied for exactly this content: keep the controls up even
-      // while the loader refetches it.
+    if (key && applied?.key === key && applied.player === player) {
+      // Already applied for exactly this content on this player: keep the
+      // controls up even while the loader refetches it.
       setStatus((current) =>
         current === applied.status ? current : applied.status,
       );
@@ -82,14 +99,21 @@ export function useWatchHistoryApplication({
     } else if (videoData) {
       setStatus("ready");
     }
-  }, [contentLoading, videoData]);
+  }, [contentLoading, videoData, player]);
 
   const applyWatchHistory = useCallback(async () => {
     const key = identityOf(videoData);
-    if (!player || !videoData || !key || appliedRef.current?.key === key) {
+    const applied = appliedRef.current;
+    if (
+      !player ||
+      !videoData ||
+      !key ||
+      (applied?.key === key && applied.player === player)
+    ) {
       return;
     }
 
+    const seq = ++applySeqRef.current;
     try {
       setStatus("applying");
       console.log(
@@ -119,13 +143,15 @@ export function useWatchHistoryApplication({
 
         // Small delay to let the seek complete before marking as success
         await new Promise((resolve) => setTimeout(resolve, 100));
+        // Superseded while waiting: the newer application owns the status.
+        if (applySeqRef.current !== seq) return;
       } else {
         console.log(
           "[useWatchHistoryApplication] No watch history found, starting from beginning",
         );
       }
 
-      appliedRef.current = { key, status: "success" };
+      appliedRef.current = { key, player, status: "success" };
       setStatus("success");
 
       console.log(
@@ -136,17 +162,23 @@ export function useWatchHistoryApplication({
         "[useWatchHistoryApplication] Error applying watch history:",
         error,
       );
-      appliedRef.current = { key, status: "failed" }; // Don't retry
+      if (applySeqRef.current !== seq) return;
+      appliedRef.current = { key, player, status: "failed" }; // Don't retry
       setStatus("failed");
     }
   }, [player, videoData]);
 
-  const markApplied = useCallback((data: MediaDetailsResponse) => {
-    const key = identityOf(data);
-    if (!key) return;
-    appliedRef.current = { key, status: "success" };
-    setStatus("success");
-  }, []);
+  const markApplied = useCallback(
+    (data: MediaDetailsResponse) => {
+      const key = identityOf(data);
+      if (!key) return;
+      // The caller's own seek stands in for any application still settling.
+      applySeqRef.current++;
+      appliedRef.current = { key, player, status: "success" };
+      setStatus("success");
+    },
+    [player],
+  );
 
   // Auto-apply when ready
   useEffect(() => {

@@ -462,6 +462,7 @@ export function useMobilePlaybackSession(
     player,
     preferredLanguages: ["en"],
     fallbackTimeoutMs: 5000,
+    positionHintRef: quality.positionHintRef,
   });
 
   // §8 decode-error descent: retry once, then drop a tier at position.

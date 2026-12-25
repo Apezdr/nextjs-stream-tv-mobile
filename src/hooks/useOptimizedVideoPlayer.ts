@@ -1,5 +1,5 @@
 import { useIsFocused } from "expo-router/react-navigation";
-import { useVideoPlayer, VideoPlayer } from "expo-video";
+import { useVideoPlayer, VideoPlayer, VideoSource } from "expo-video";
 import { useRef, useEffect, useCallback, useState } from "react";
 import { AppState, AppStateStatus, Platform } from "react-native";
 
@@ -49,16 +49,24 @@ export function useOptimizedVideoPlayer(
   // expected to use `player.replaceAsync()` for source changes (which the
   // watch page already does for episode switches).
   const pinnedSourceRef = useRef<string | null>(null);
+  // The source OBJECT is pinned with the string, built once. expo-video keys
+  // the player on `JSON.stringify(parsedSource)`, and `videoSourceFor` reads
+  // registries that change during a session: the Dolby Vision preference for
+  // a URL is dropped by a descent and re-registered by an episode switch back
+  // to that URL, and the now-playing metadata follows the content. Rebuilding
+  // the object on every render let any of those release the player mid-mount
+  // and start a new one on the pinned URL at 0:00 — the very thing the
+  // string pin exists to prevent.
+  const pinnedSourceObjectRef = useRef<VideoSource>(null);
   if (pinnedSourceRef.current === null && videoURL) {
     pinnedSourceRef.current = videoURL;
+    pinnedSourceObjectRef.current = videoSourceFor(videoURL);
   }
   const pinnedSource = pinnedSourceRef.current;
 
   // Use the original useVideoPlayer - conditionally apply onPlayerSetup
-  // The source object is derived from the pinned string, so expo-video's
-  // `JSON.stringify(parsedSource)` key is as stable as the string was.
   const player = useVideoPlayer(
-    pinnedSource ? videoSourceFor(pinnedSource) : null,
+    pinnedSourceObjectRef.current,
     deferSetup ? undefined : onPlayerSetup,
   );
 
