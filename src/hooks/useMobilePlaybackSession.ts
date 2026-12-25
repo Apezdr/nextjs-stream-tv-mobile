@@ -22,7 +22,11 @@ import { getPlatformClass } from "@/src/utils/deviceInfo";
 import { createPipExitArbiter } from "@/src/utils/pipExit";
 import { describeActiveQuality } from "@/src/utils/qualityTiers";
 import { applyResumePosition } from "@/src/utils/resumeGuard";
-import { canonicalVideoId, isFileTierURL } from "@/src/utils/streamUrls";
+import {
+  canonicalVideoId,
+  isFileTierURL,
+  requestsOriginalRung,
+} from "@/src/utils/streamUrls";
 import {
   NowPlayingMetadata,
   isDolbyVisionSource,
@@ -298,8 +302,15 @@ export function useMobilePlaybackSession(
         platformClass: getPlatformClass(),
         videoTrack: activeVideoTrack,
         isSwitching: quality.isSwitching,
+        originalInSource: requestsOriginalRung(quality.activeSourceURL),
       }),
-    [quality.activeTier, quality.isSwitching, directPlayInfo, activeVideoTrack],
+    [
+      quality.activeTier,
+      quality.isSwitching,
+      quality.activeSourceURL,
+      directPlayInfo,
+      activeVideoTrack,
+    ],
   );
   notifySourceReplacedRef.current = notifySourceReplaced;
 

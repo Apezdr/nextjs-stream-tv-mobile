@@ -47,7 +47,11 @@ import { getPlatformClass } from "@/src/utils/deviceInfo";
 import { describeActiveQuality } from "@/src/utils/qualityTiers";
 import { applyResumePosition } from "@/src/utils/resumeGuard";
 import { isAdaptiveStreamURL } from "@/src/utils/streamType";
-import { canonicalVideoId, isFileTierURL } from "@/src/utils/streamUrls";
+import {
+  canonicalVideoId,
+  isFileTierURL,
+  requestsOriginalRung,
+} from "@/src/utils/streamUrls";
 import { isDolbyVisionSource, videoSourceFor } from "@/src/utils/videoRange";
 import { patchWatchHistoryPosition } from "@/src/utils/watchProgress";
 
@@ -260,8 +264,15 @@ export default function WatchPage() {
         platformClass: getPlatformClass(),
         videoTrack: activeVideoTrack,
         isSwitching: quality.isSwitching,
+        originalInSource: requestsOriginalRung(quality.activeSourceURL),
       }),
-    [quality.activeTier, quality.isSwitching, directPlayInfo, activeVideoTrack],
+    [
+      quality.activeTier,
+      quality.isSwitching,
+      quality.activeSourceURL,
+      directPlayInfo,
+      activeVideoTrack,
+    ],
   );
   notifySourceReplacedRef.current = notifySourceReplaced;
 
