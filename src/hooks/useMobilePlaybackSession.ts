@@ -158,7 +158,8 @@ export function useMobilePlaybackSession(
     currentSeasonNumber,
     input.episode,
   ]);
-  const { data: directPlayInfo } = useDirectPlayInfo(directPlayInfoParams);
+  const { data: directPlayInfo, isError: verdictUnavailable } =
+    useDirectPlayInfo(directPlayInfoParams);
 
   // Cellular awareness for the data-saver preference.
   const networkState = useNetworkState();
@@ -214,6 +215,7 @@ export function useMobilePlaybackSession(
   const quality = useQualityTier({
     videoURL: effectiveVideoURL,
     directPlayInfo,
+    verdictUnavailable,
     mediaKey:
       params.id && params.type
         ? qualityPrefMediaKey(params.type, params.id)

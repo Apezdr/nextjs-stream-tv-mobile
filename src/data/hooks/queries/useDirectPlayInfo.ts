@@ -4,7 +4,7 @@
  * surfaces, because an eligible title's first verdict triggers the server's
  * one-time keyframe derivation (seconds on MP4, minutes on a huge MKV).
  */
-import { useQuery } from "@tanstack/react-query";
+import { QueryClient, useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
 
 import { ApiError } from "@/src/data/api/enhancedClient";
@@ -57,6 +57,66 @@ export function directInfoRefetchInterval(state: {
     : DIRECT_INFO_POLL_MS;
 }
 
+/**
+ * One verdict request, with the answers every caller reads the same way.
+ * Throws DirectInfoPendingError while the server is still deriving, and the
+ * transport's error for a real failure.
+ */
+export async function fetchDirectPlayInfo(
+  params: DirectPlayInfoParams,
+): Promise<DirectPlayInfo> {
+  try {
+    return await contentService.getDirectPlayInfo(params);
+  } catch (error) {
+    // Pre-deploy server (or the feature switched off): behave exactly as
+    // §10 promises — the menu simply lacks Original, nothing else breaks.
+    if (error instanceof ApiError && error.status === 404) {
+      return NO_DIRECT_PLAY_INFO;
+    }
+    // "Not yet": the transcoder is still deriving. Never "nothing
+    // offered" — the quality menu grows when the verdict lands.
+    if (error instanceof ApiError && error.status === 504) {
+      throw new DirectInfoPendingError(error.retryAfterMs);
+    }
+    throw error;
+  }
+}
+
+/**
+ * An item's verdict for a caller outside a component (the TV's in-place
+ * episode switch): the cached one, else one request, else undefined when no
+ * answer comes within `waitMs` or the request fails. The request goes
+ * through the query cache under the hook's key, so the screen's own
+ * useDirectPlayInfo for that item reuses the answer instead of asking again.
+ */
+export async function directPlayInfoWithin(
+  queryClient: QueryClient,
+  params: DirectPlayInfoParams,
+  waitMs: number,
+): Promise<DirectPlayInfo | undefined> {
+  const queryKey = queryKeys.directPlayInfo(params);
+  const cached = queryClient.getQueryData<DirectPlayInfo>(queryKey);
+  if (cached) return cached;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), waitMs);
+  });
+  try {
+    return await Promise.race([
+      queryClient
+        .fetchQuery({
+          queryKey,
+          queryFn: () => fetchDirectPlayInfo(params),
+          retry: false,
+        })
+        .catch(() => undefined),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function useDirectPlayInfo(params: DirectPlayInfoParams | null) {
   const enabled = !!params?.mediaType && !!params?.mediaId;
   // React Query's errorUpdateCount counts every error including the
@@ -70,21 +130,14 @@ export function useDirectPlayInfo(params: DirectPlayInfoParams | null) {
     queryFn: async (): Promise<DirectPlayInfo> => {
       if (!params) return NO_DIRECT_PLAY_INFO;
       try {
-        const info = await contentService.getDirectPlayInfo(params);
+        const info = await fetchDirectPlayInfo(params);
         hardFailures.current = 0;
         return info;
       } catch (error) {
-        // Pre-deploy server (or the feature switched off): behave exactly as
-        // §10 promises — the menu simply lacks Original, nothing else breaks.
-        if (error instanceof ApiError && error.status === 404) {
-          return NO_DIRECT_PLAY_INFO;
+        // A pending verdict is not a failure and leaves the budget alone.
+        if (!(error instanceof DirectInfoPendingError)) {
+          hardFailures.current += 1;
         }
-        // "Not yet": the transcoder is still deriving. Never "nothing
-        // offered" — the quality menu grows when the verdict lands.
-        if (error instanceof ApiError && error.status === 504) {
-          throw new DirectInfoPendingError(error.retryAfterMs);
-        }
-        hardFailures.current += 1;
         throw error;
       }
     },

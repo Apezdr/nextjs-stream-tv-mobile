@@ -1,4 +1,5 @@
 import {
+  autoAwaitsDolbyVisionVerdict,
   autoWithholdsOriginal,
   dolbyVisionPreference,
   dolbyVisionProfileOf,
@@ -475,5 +476,52 @@ describe("Auto and a Dolby Vision Original", () => {
     ).toBe(false);
     expect(isDolbyVisionSource({})).toBe(false);
     expect(isDolbyVisionSource(null)).toBe(false);
+  });
+});
+
+describe("Auto waiting for the verdict of a Dolby Vision title", () => {
+  // A SHIELD on a Dolby Vision TV, opening a Dolby Vision title.
+  const base = {
+    platformClass: "android-tv" as const,
+    range: "pq" as const,
+    sourceIsDolbyVision: true,
+    dolbyVisionProfiles: [4, 5, 8, 9],
+    displayHdrTypes: [1, 2, 3],
+  };
+
+  it("waits where the Original could be pinned", () => {
+    expect(autoAwaitsDolbyVisionVerdict(base)).toBe(true);
+    expect(
+      autoAwaitsDolbyVisionVerdict({ ...base, platformClass: "android" }),
+    ).toBe(true);
+  });
+
+  it("waits while the decoders have not answered yet", () => {
+    for (const dolbyVisionProfiles of [null, undefined]) {
+      expect(
+        autoAwaitsDolbyVisionVerdict({ ...base, dolbyVisionProfiles }),
+      ).toBe(true);
+    }
+  });
+
+  it("does not wait where nothing could pin it", () => {
+    for (const input of [
+      { ...base, displayHdrTypes: [2, 3] },
+      { ...base, displayHdrTypes: null },
+      { ...base, dolbyVisionProfiles: [] },
+      { ...base, sourceIsDolbyVision: false },
+      { ...base, range: "sdr" as const },
+      { ...base, range: null },
+    ]) {
+      expect(autoAwaitsDolbyVisionVerdict(input)).toBe(false);
+    }
+  });
+
+  it("is Android only", () => {
+    for (const platformClass of ["ios", "apple-tv", "web"] as const) {
+      expect(autoAwaitsDolbyVisionVerdict({ ...base, platformClass })).toBe(
+        false,
+      );
+    }
   });
 });

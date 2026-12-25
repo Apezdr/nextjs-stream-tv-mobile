@@ -19,12 +19,19 @@ import { Colors } from "@/src/constants/Colors";
 import { useRemoteActivity } from "@/src/context/RemoteActivityContext";
 import { useScreensaver } from "@/src/context/ScreensaverContext";
 import { useTVAppState } from "@/src/context/TVAppStateContext";
-import { useDirectPlayInfo } from "@/src/data/hooks/queries/useDirectPlayInfo";
+import {
+  directPlayInfoWithin,
+  useDirectPlayInfo,
+} from "@/src/data/hooks/queries/useDirectPlayInfo";
 import { useAudioFallback } from "@/src/data/hooks/useAudioFallback";
 import { useSilentTrackGuard } from "@/src/data/hooks/useSilentTrackGuard";
 import { useVideoErrorHandling } from "@/src/data/hooks/useVideoErrorHandling";
 import { useVideoTierFallback } from "@/src/data/hooks/useVideoTierFallback";
-import { setWatchMode, tvQueryHelpers } from "@/src/data/query/queryClient";
+import {
+  queryClient,
+  setWatchMode,
+  tvQueryHelpers,
+} from "@/src/data/query/queryClient";
 import { contentService } from "@/src/data/services/contentService";
 import {
   MediaDetailsResponse,
@@ -35,7 +42,10 @@ import { setVerdictAudioTracks } from "@/src/hooks/useAudioTracks";
 import { useBackdropManager } from "@/src/hooks/useBackdrop";
 import { useOptimizedVideoPlayer } from "@/src/hooks/useOptimizedVideoPlayer";
 import { usePlaybackPresenceTracking } from "@/src/hooks/usePlaybackPresenceTracking";
-import { useQualityTier } from "@/src/hooks/useQualityTier";
+import {
+  DOLBY_VISION_VERDICT_WAIT_MS,
+  useQualityTier,
+} from "@/src/hooks/useQualityTier";
 import { useVideoRange, videoRangeFor } from "@/src/hooks/useVideoRange";
 import { useWatchContentLoader } from "@/src/hooks/useWatchContentLoader";
 import { useWatchHistoryApplication } from "@/src/hooks/useWatchHistoryApplication";
@@ -148,7 +158,8 @@ export default function WatchPage() {
     currentSeasonNumber,
     effectiveEpisodeNumber,
   ]);
-  const { data: directPlayInfo } = useDirectPlayInfo(directPlayInfoParams);
+  const { data: directPlayInfo, isError: verdictUnavailable } =
+    useDirectPlayInfo(directPlayInfoParams);
 
   // Delivery-tier source policy + in-place tier switching (§4-§6). The hook
   // decides the source URL the player mounts with — Apple defaults to the
@@ -174,6 +185,7 @@ export default function WatchPage() {
   const quality = useQualityTier({
     videoURL: effectiveVideoURL,
     directPlayInfo,
+    verdictUnavailable,
     mediaKey:
       params.id && params.type
         ? qualityPrefMediaKey(params.type, params.id)
@@ -647,14 +659,37 @@ export default function WatchPage() {
         // the engine's source for the new item (Android "original" demotes to
         // auto — the old file's verdict cannot authorize the new file).
         if (player) {
+          const nextRange = videoRangeFor(
+            newEpisodeData,
+            useQualityPreferencesStore.getState().enhancedAutoPlayback,
+          );
+          const nextIsDolbyVision = isDolbyVisionSource(newEpisodeData);
+          // A Dolby Vision episode on a Dolby Vision display: wait briefly
+          // for its own verdict, without which Auto opens it on the HDR10
+          // ladder. The outgoing episode stays on screen meanwhile.
+          let nextInfo: Awaited<ReturnType<typeof directPlayInfoWithin>>;
+          if (quality.episodeAwaitsVerdict(nextRange, nextIsDolbyVision)) {
+            const waitStart = Date.now();
+            nextInfo = await directPlayInfoWithin(
+              queryClient,
+              {
+                mediaType: params.type,
+                mediaId: params.id,
+                season: newEpisodeData.seasonNumber ?? currentSeasonNumber,
+                episode: newEpisodeData.episodeNumber ?? episode.episodeNumber,
+              },
+              DOLBY_VISION_VERDICT_WAIT_MS,
+            );
+            console.log(
+              `[WatchPage] Waited ${Date.now() - waitStart} ms for the next episode's Dolby Vision verdict (${nextInfo ? "answered" : "none"})`,
+            );
+          }
           console.log("[WatchPage] Replacing video source");
           const nextSourceURL = quality.applyEpisodeSource(
             newEpisodeData.videoURL,
-            videoRangeFor(
-              newEpisodeData,
-              useQualityPreferencesStore.getState().enhancedAutoPlayback,
-            ),
-            isDolbyVisionSource(newEpisodeData),
+            nextRange,
+            nextIsDolbyVision,
+            nextInfo,
           );
           await player.replaceAsync(videoSourceFor(nextSourceURL));
           // Tell the hook we swapped the source ourselves, so its drift effect
@@ -742,6 +777,7 @@ export default function WatchPage() {
       resumeTracking,
       markWatchHistoryApplied,
       quality.applyEpisodeSource,
+      quality.episodeAwaitsVerdict,
     ],
   );
 
