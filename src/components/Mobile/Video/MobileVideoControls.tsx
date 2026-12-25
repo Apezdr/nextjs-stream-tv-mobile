@@ -48,6 +48,7 @@ import {
 } from "@/src/hooks/useAudioTracks";
 import { useDimensions } from "@/src/hooks/useDimensions";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
+import { pickDefaultCaptionLabel } from "@/src/utils/autoCaptions";
 import { getMobileControlsLayout } from "@/src/utils/mobileControlsLayout";
 import { QualityTierId, QualityTierOption } from "@/src/utils/qualityTiers";
 import { describeStreamTier } from "@/src/utils/streamUrls";
@@ -595,35 +596,15 @@ const MobileVideoControls = memo(
           return;
         }
 
-        const availableLanguages = Object.keys(videoInfo.captionURLs);
-
-        // Try the user's preferred language first
-        if (
-          preferredLanguage &&
-          availableLanguages.includes(preferredLanguage)
-        ) {
-          setSelectedCaptionLanguageRaw(preferredLanguage);
-        } else {
-          // Fallback: try to find English by name
-          if (availableLanguages.includes("English")) {
-            setSelectedCaptionLanguageRaw("English");
-          } else {
-            // Then try to find English by srcLang code
-            const englishLang = availableLanguages.find(
-              (lang) =>
-                videoInfo.captionURLs &&
-                (videoInfo.captionURLs[lang].srcLang === "eng" ||
-                  videoInfo.captionURLs[lang].srcLang === "en"),
-            );
-
-            if (englishLang) {
-              setSelectedCaptionLanguageRaw(englishLang);
-            } else if (availableLanguages.length > 0) {
-              // Fallback to first available language
-              setSelectedCaptionLanguageRaw(availableLanguages[0]);
-            }
-          }
-        }
+        // The remembered track, else English, else the first track. Selecting
+        // a track the server has not generated yet starts the job, so a
+        // fallback never lands on one for a viewer who has not chosen that
+        // language (pickDefaultCaptionLabel).
+        const label = pickDefaultCaptionLabel(
+          videoInfo.captionURLs,
+          preferredLanguage,
+        );
+        if (label !== null) setSelectedCaptionLanguageRaw(label);
       }
     }, [
       videoInfo?.captionURLs,

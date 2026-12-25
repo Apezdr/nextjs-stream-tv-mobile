@@ -15,18 +15,18 @@ import {
 
 import { Colors } from "@/src/constants/Colors";
 import { useDimensions } from "@/src/hooks/useDimensions";
+import { useCaptionGenerationStore } from "@/src/stores/captionGenerationStore";
 import {
   DEFAULT_SUBTITLE_OPACITY,
   SUBTITLE_OPACITY_OPTIONS,
   formatSubtitleOpacity,
 } from "@/src/stores/subtitlePreferencesStore";
-
-interface CaptionTrack {
-  srcLang: string;
-  url: string;
-  lastModified: string;
-  sourceServerId: string;
-}
+import {
+  CaptionTracks,
+  captionChipLabel,
+  captionChipLabels,
+  captionGenerationDetail,
+} from "@/src/utils/autoCaptions";
 
 export interface SubtitleStyle {
   id: string;
@@ -64,7 +64,7 @@ export interface SubtitleBackgroundOption {
 }
 
 interface CaptionControlsProps {
-  captionURLs?: Record<string, CaptionTrack>;
+  captionURLs?: CaptionTracks;
   selectedCaptionLanguage?: string | undefined | null;
   onCaptionLanguageChange?: (language: string | null) => void;
   selectedSubtitleStyle?: SubtitleStyle;
@@ -204,13 +204,35 @@ const CaptionControls = memo(
     const { window } = useDimensions();
     const windowHeight = window.height;
 
+    // Tracks the server is generating, or could not: their chip and their
+    // row in the language list say so.
+    const generationByUrl = useCaptionGenerationStore((state) => state.byUrl);
+    const generationOf = useCallback(
+      (language: string) => {
+        const url = captionURLs?.[language]?.url;
+        return url ? generationByUrl[url] : undefined;
+      },
+      [captionURLs, generationByUrl],
+    );
+
     const handleCaptionLanguageSelect = useCallback(
       (language: string | null) => {
+        // Choosing the track that is already on tries it again when its
+        // generation failed (the store ignores this for any other track).
+        if (language !== null && language === selectedCaptionLanguage) {
+          const url = captionURLs?.[language]?.url;
+          if (url) useCaptionGenerationStore.getState().retry(url);
+        }
         onCaptionLanguageChange?.(language);
         setShowMoreOptions(false);
         onActivityReset?.();
       },
-      [onCaptionLanguageChange, onActivityReset],
+      [
+        onCaptionLanguageChange,
+        onActivityReset,
+        selectedCaptionLanguage,
+        captionURLs,
+      ],
     );
 
     const handleStyleSelect = useCallback(
@@ -273,46 +295,25 @@ const CaptionControls = memo(
         label: "Off",
         language: null,
         onPress: () => handleCaptionLanguageSelect(null),
-        isSelected: selectedCaptionLanguage === null,
+        // Null is "turned off"; undefined is "no track was picked for this
+        // title". Either way no captions are showing.
+        isSelected: selectedCaptionLanguage == null,
       });
 
-      // Add up to 2 languages for main controls, prioritizing English and Spanish
-      const prioritizedLanguages: string[] = [];
-      const preferredLanguages = ["en", "english", "es", "spanish", "español"];
-
-      // First, add preferred languages if available
-      availableLanguages.forEach((language) => {
-        if (
-          preferredLanguages.some((pref) =>
-            language.toLowerCase().includes(pref.toLowerCase()),
-          ) &&
-          prioritizedLanguages.length < 2
-        ) {
-          prioritizedLanguages.push(language);
-        }
-      });
-
-      // Then fill remaining slots with other languages
-      availableLanguages.forEach((language) => {
-        if (
-          !prioritizedLanguages.includes(language) &&
-          prioritizedLanguages.length < 2
-        ) {
-          prioritizedLanguages.push(language);
-        }
-      });
-
-      // Add the prioritized languages to buttons
-      prioritizedLanguages.forEach((language) => {
-        buttons.push({
-          id: language,
-          type: "caption",
-          label: language,
-          language: language,
-          onPress: () => handleCaptionLanguageSelect(language),
-          isSelected: selectedCaptionLanguage === language,
-        });
-      });
+      // Up to 2 languages on the row (English and Spanish first, and always
+      // the selected one); the rest are under "More".
+      captionChipLabels(availableLanguages, selectedCaptionLanguage).forEach(
+        (language) => {
+          buttons.push({
+            id: language,
+            type: "caption",
+            label: captionChipLabel(language, generationOf(language)),
+            language: language,
+            onPress: () => handleCaptionLanguageSelect(language),
+            isSelected: selectedCaptionLanguage === language,
+          });
+        },
+      );
 
       // Add More button only if there are more than 2 languages (keeping original logic)
       const additionalLanguages = availableLanguages.slice(2);
@@ -340,6 +341,7 @@ const CaptionControls = memo(
       toggleMoreOptions,
       toggleStyleSettings,
       handleCaptionLanguageSelect,
+      generationOf,
     ]);
 
     // Render function for FlatList items
@@ -456,12 +458,19 @@ const CaptionControls = memo(
       language: string | null,
       label: string,
       isInPopover = false,
+      // What the track is doing ("Generating… 42%"), under its name.
+      detail: string | null = null,
     ) => {
-      const isSelected = selectedCaptionLanguage === language;
+      const isSelected =
+        language === null
+          ? selectedCaptionLanguage == null
+          : selectedCaptionLanguage === language;
 
       return (
         <Pressable
-          key={label}
+          // The language, not the label: a label gains "Generating… 42%" and
+          // a new key would remount the row and drop the remote's focus.
+          key={language ?? "off"}
           style={({ focused, pressed }) => [
             isInPopover ? styles.popoverOption : styles.captionButton,
             isSelected &&
@@ -491,16 +500,21 @@ const CaptionControls = memo(
                 }
               />
             )}
-            <Text
-              style={[
-                isInPopover
-                  ? styles.popoverOptionText
-                  : styles.captionButtonText,
-                isSelected && styles.captionButtonTextSelected,
-              ]}
-            >
-              {label}
-            </Text>
+            <View style={styles.captionButtonLabels}>
+              <Text
+                style={[
+                  isInPopover
+                    ? styles.popoverOptionText
+                    : styles.captionButtonText,
+                  isSelected && styles.captionButtonTextSelected,
+                ]}
+              >
+                {label}
+              </Text>
+              {detail !== null && (
+                <Text style={styles.captionDetailText}>{detail}</Text>
+              )}
+            </View>
           </View>
         </Pressable>
       );
@@ -588,7 +602,12 @@ const CaptionControls = memo(
                       {/* All Options in Popover */}
                       {renderCaptionButton(null, "Off", true)}
                       {availableLanguages.map((language) =>
-                        renderCaptionButton(language, language, true),
+                        renderCaptionButton(
+                          language,
+                          language,
+                          true,
+                          captionGenerationDetail(generationOf(language)),
+                        ),
                       )}
                     </ScrollView>
                   </TVFocusGuideView>
@@ -899,6 +918,13 @@ const styles = StyleSheet.create({
     borderColor: Colors.dark.videoControlButtonFocusedBorder,
   },
 
+  // A track's name with, under it, what the track is doing. It may shrink,
+  // so a long line wraps inside the list and does not run past its edge.
+  captionButtonLabels: {
+    alignItems: "center",
+    flexShrink: 1,
+  },
+
   captionButtonPressed: {
     backgroundColor: Colors.dark.videoControlButtonPressedBg,
   },
@@ -922,6 +948,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "center",
+  },
+
+  captionDetailText: {
+    color: Colors.dark.videoControlSecondaryTextColor,
+    fontSize: 12,
+    lineHeight: 16,
+    textAlign: "center",
   },
 
   // The absolute bottom-anchored positioning previously here now lives in the

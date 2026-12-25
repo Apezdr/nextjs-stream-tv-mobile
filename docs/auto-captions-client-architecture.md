@@ -437,3 +437,44 @@ When you've ported this, walk through:
 10. **Long generation → user navigates away mid-poll.** No errors. The next video's player has its own state.
 
 If all 10 pass, you're aligned with the web behavior.
+
+---
+
+## In this app (TV and mobile)
+
+Built on 2026-12-25. What is above is the design; this section says where it lives here and where this app differs from it.
+
+### Where it lives
+
+| Piece | File |
+|---|---|
+| Reading a job, row and status wording, the default track, the chips on the row | `src/utils/autoCaptions.ts` |
+| One GET on a track's URL (`loadCaptionTrack`) and the wait for a job (`pollCaptionJob`) | `src/data/services/captionService.ts` |
+| The state machine for the selected track | `src/hooks/useCaptionTrack.ts` |
+| Tracks being generated or failed, by track URL | `src/stores/captionGenerationStore.ts` |
+| The status line over the picture | `src/components/Video/SubtitlePlayer.tsx` |
+| Chips and language list | `src/components/Video/CaptionControls.tsx`, `src/components/Mobile/Video/MobileCaptionControls.tsx` |
+
+### What the app does
+
+1. The selected track's `url` is fetched as the media payload gives it. A track that is a file answers with the file. A track with no file yet answers `202` and a job stub, and that GET starts the job.
+2. The app then asks `GET /api/authenticated/captions/jobs/:jobId?serverId=<the track's sourceServerId>` every 3 seconds.
+3. While it waits, the track's chip reads `… — Generating… 42%`, its row in the language list has `Generating… 42%` under the name, and the picture shows `Generating captions… 42%` where the captions will be.
+4. On `succeeded` the same `url` is fetched again and the captions show.
+5. On a failure the chip reads `… — Couldn't generate`, the list row and the picture give the reason, and choosing the track again tries again. The line over the picture goes away after 8 seconds.
+
+### Differences from the design above
+
+- **The URL is the payload's, not the proxy's.** The TV payload's `captionURLs[label].url` is the file server's URL for a file, or the media processor's track URL for a pending track. The app does not build a `/api/authenticated/subtitles` URL. So a file arrives as it is on disk (SRT or VTT; the parser reads both), and the answer's body is checked as well as its status: a job stub is never read as an empty caption file.
+- **No `inFlight` or `processedLabels` sets.** The app has no player track that re-emits a selection. The wait is one effect on the selected track's URL, so there is one per player and it cannot start twice.
+- **The wait belongs to the selected track.** Choosing another track, turning captions off, changing episode or closing the player ends the wait and clears that track's row. The job goes on at the server, and choosing the track again picks it up (a running job answers `202` with the same job, a finished one answers with the file). Closing the menu ends nothing: the state is in a store.
+- **No `_t` parameter.** Nothing in the app caches a caption by URL. The second fetch sends `Cache-Control: no-cache` and leaves the URL alone.
+- **Two more ways a wait ends.** Three "no such job" answers in a row (the processor restarted and lost the job) end it as failed, without waiting out the 15 minutes. The 15-minute limit is checked after a reading, so an app that slept past it asks once more and finds a finished job.
+- **Keyed by URL, not by label.** `English - Auto Generated` is a different track on every episode, and the TV player changes episode in place.
+- **A status line over the picture.** The design has only the menu row. On TV the controls hide, and an episode can start by itself with a generated track remembered, so the picture says why there are no captions yet.
+- **The remembered choice is still the label** (`subtitlePreferencesStore.preferredLanguage`), not the `{ srcLang, preferAuto, hearingImpaired }` fingerprint. `pickDefaultCaptionLabel` gets the same results from the label conventions: the remembered track itself; else a written track in the same language; else that language's generated track; else written English; else the first written track. A viewer with nothing remembered never opens on a generated track. Unlike the design, a viewer whose language is not on the title still gets written English or the first written track, as before.
+- **The menu order is not changed.** Generated tracks are not sorted to the top. The row keeps its two chips; the selected track always has one.
+
+### Checking it
+
+Do not GET a `…/captions/track/…` URL to look at it: the GET starts a job on the media server. A job's state is safe to read at the jobs route.
