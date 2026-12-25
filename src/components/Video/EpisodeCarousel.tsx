@@ -7,6 +7,7 @@ import {
   StyleSheet,
   ScrollView,
   Pressable,
+  PixelRatio,
   TVFocusGuideView,
 } from "react-native";
 import Animated, {
@@ -33,6 +34,17 @@ const EXPANDED_HEIGHT = 200;
 // How far the episode content has to translate downward to be hidden entirely
 // below the visible label area when collapsed.
 const HIDE_TRANSLATE = EXPANDED_HEIGHT - COLLAPSED_HEIGHT;
+
+// The thumbnail's slot, in dp.
+const THUMBNAIL_WIDTH = 130;
+const THUMBNAIL_HEIGHT = 73;
+// Width asked of the image optimizer: twice the slot's physical pixels, which
+// the optimizer rounds up to its next step (640 on a 1080p TV, the size the
+// details page's episode list asks for). OptimizedImage's default of 256 is
+// narrower than the 260 px slot, so the image was stretched and its
+// compression showed; a larger copy decoded down to the slot stays sharp.
+const THUMBNAIL_REQUEST_WIDTH =
+  PixelRatio.getPixelSizeForLayoutSize(THUMBNAIL_WIDTH) * 2;
 
 interface EpisodeCarouselProps {
   episodes: TVDeviceEpisode[];
@@ -506,6 +518,7 @@ const EpisodeCarousel = React.memo(
                         style={styles.thumbnail}
                         contentFit="cover"
                         placeholderContentFit="cover"
+                        width={THUMBNAIL_REQUEST_WIDTH}
                       />
                       <View style={styles.episodeNumberOverlay}>
                         <Text style={styles.episodeNumberText}>
@@ -665,8 +678,8 @@ const styles = StyleSheet.create({
   },
   thumbnail: {
     borderRadius: 6,
-    height: 73,
-    width: 130,
+    height: THUMBNAIL_HEIGHT,
+    width: THUMBNAIL_WIDTH,
   },
   episodeNumberOverlay: {
     backgroundColor: "rgba(0, 0, 0, 0.7)",
