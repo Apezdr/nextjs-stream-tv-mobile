@@ -38,6 +38,7 @@ import {
 import { getDisplayHdrTypes } from "@/src/utils/videoDiagnostics";
 import { videoFormatOf } from "@/src/utils/videoFormat";
 import {
+  autoWithholdsOriginal,
   dolbyVisionPreference,
   hasDolbyVisionPreference,
   nextRangeFallback,
@@ -82,6 +83,11 @@ interface Options {
    * tiers never carry it.
    */
   videoRange?: StreamVideoRange | null;
+  /**
+   * The media payload calls the file Dolby Vision (isDolbyVisionSource).
+   * Decides whether Auto may carry the Original rung until the verdict is in.
+   */
+  sourceIsDolbyVision?: boolean;
 }
 
 export interface QualityTierController {
@@ -108,6 +114,7 @@ export interface QualityTierController {
   applyEpisodeSource: (
     masterURL: string,
     range?: StreamVideoRange | null,
+    sourceIsDolbyVision?: boolean,
   ) => string;
   tiers: QualityTierOption[];
   activeTier: QualityTierId;
@@ -161,6 +168,7 @@ export function useQualityTier({
   notifySourceReplacedRef,
   playbackSource = null,
   videoRange = null,
+  sourceIsDolbyVision = false,
 }: Options): QualityTierController {
   const platformClass = useMemo(() => getPlatformClass(), []);
   // What the device's decoders advertise — the tier policy's device-side veto
@@ -193,6 +201,38 @@ export function useQualityTier({
         ? rangeOverrideRef.current
         : videoRangeRef.current,
     [],
+  );
+
+  // Every tier's URL goes through here, so Auto drops a Dolby Vision Original
+  // it cannot pin on all of them: the first open, a tier pick, an episode
+  // switch and a range downgrade.
+  const sourceIsDolbyVisionRef = useRef(sourceIsDolbyVision);
+  sourceIsDolbyVisionRef.current = sourceIsDolbyVision;
+  const resolveSourceURL = useCallback(
+    (
+      masterURL: string,
+      tier: QualityTierId,
+      info: DirectPlayInfo | null | undefined,
+      deviceCaps: DeviceDecodeCapabilities | null,
+      range: StreamVideoRange | null,
+    ): string =>
+      resolveTierSourceURL(
+        masterURL,
+        tier,
+        info,
+        platformClass,
+        deviceCaps,
+        range,
+        !autoWithholdsOriginal({
+          platformClass,
+          range,
+          hls: info?.hls,
+          sourceIsDolbyVision: sourceIsDolbyVisionRef.current,
+          dolbyVisionProfiles: deviceCaps?.dolbyVisionProfiles,
+          displayHdrTypes: getDisplayHdrTypes(),
+        }),
+      ),
+    [platformClass],
   );
 
   // Dolby Vision under Auto: before a pq master is handed to the player,
@@ -332,11 +372,10 @@ export function useQualityTier({
     videoURL &&
     initialTierRef.current !== null
   ) {
-    pinnedSourceRef.current = resolveTierSourceURL(
+    pinnedSourceRef.current = resolveSourceURL(
       videoURL,
       initialTierRef.current,
       directPlayInfo,
-      platformClass,
       caps,
       effectiveRange(),
     );
@@ -354,7 +393,11 @@ export function useQualityTier({
   const pendingMasterRef = useRef<string | null>(null);
 
   const applyEpisodeSource = useCallback(
-    (masterURL: string, range: StreamVideoRange | null = null): string => {
+    (
+      masterURL: string,
+      range: StreamVideoRange | null = null,
+      nextIsDolbyVision: boolean = false,
+    ): string => {
       // The verdict is per FILE — the previous episode's verdict cannot
       // authorize the next one's /file tier. Master-level tiers (Apple,
       // auto, transcode) carry over; Android "original" demotes to auto for
@@ -369,23 +412,17 @@ export function useQualityTier({
       // from its own resolution.
       rangeOverrideRef.current = undefined;
       videoRangeRef.current = range;
+      sourceIsDolbyVisionRef.current = nextIsDolbyVision;
       dvDroppedRef.current = false;
       pendingMasterRef.current = canonicalVideoId(masterURL);
-      const target = resolveTierSourceURL(
-        masterURL,
-        tier,
-        null,
-        platformClass,
-        null,
-        range,
-      );
+      const target = resolveSourceURL(masterURL, tier, null, null, range);
       // No verdict for the new item yet, so no DV preference can apply here;
       // clearing keeps a stale one for a reused URL from leaking in.
       setSourcePolicy(target, null);
       setOverrideSourceURL(target);
       return target;
     },
-    [platformClass],
+    [resolveSourceURL],
   );
 
   // Catch-up for a videoURL that changed outside the engine's transitions —
@@ -405,7 +442,11 @@ export function useQualityTier({
     // caught up: for a render or two the prop is still the OLD item, and
     // chasing it would flip the player back and forth. Wait for the prop.
     if (pendingMasterRef.current === currentId) return;
-    applyEpisodeSource(videoURL, videoRangeRef.current);
+    applyEpisodeSource(
+      videoURL,
+      videoRangeRef.current,
+      sourceIsDolbyVisionRef.current,
+    );
   }, [sourceReady, videoURL, overrideSourceURL, applyEpisodeSource]);
 
   const positionHintRef = useRef(0);
@@ -517,17 +558,16 @@ export function useQualityTier({
         return;
       }
 
-      const target = resolveTierSourceURL(
+      const target = resolveSourceURL(
         masterURL,
         tier,
         infoRef.current,
-        platformClass,
         capsRef.current,
         effectiveRange(),
       );
       await swapSource(target, tier, remember, `Switching to "${tier}"`);
     },
-    [mediaKey, platformClass, rememberTier, swapSource, effectiveRange],
+    [mediaKey, rememberTier, swapSource, effectiveRange, resolveSourceURL],
   );
 
   // The server refused the range the active master asked for (406 nothing
@@ -541,11 +581,10 @@ export function useQualityTier({
     if (!masterURL) return false;
     rangeOverrideRef.current = next;
     const tier = activeTierRef.current;
-    const target = resolveTierSourceURL(
+    const target = resolveSourceURL(
       masterURL,
       tier,
       infoRef.current,
-      platformClass,
       capsRef.current,
       next,
     );
@@ -555,7 +594,7 @@ export function useQualityTier({
       false,
       `Range refused — reopening "${tier}" with ${next ? `range=${next}` : "no range"}`,
     );
-  }, [platformClass, swapSource, effectiveRange]);
+  }, [swapSource, effectiveRange, resolveSourceURL]);
 
   // The active source URL as the swaps see it (state lags the swap).
   const activeSourceURLRef = useRef<string | null>(null);

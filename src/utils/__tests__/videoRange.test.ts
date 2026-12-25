@@ -1,7 +1,9 @@
 import {
+  autoWithholdsOriginal,
   dolbyVisionPreference,
   dolbyVisionProfileOf,
   hasDolbyVisionPreference,
+  isDolbyVisionSource,
   allowsMixedCodecAdaptation,
   hdr10Capable,
   isFourKClass,
@@ -362,5 +364,116 @@ describe("now-playing metadata", () => {
     setNowPlayingMetadata({ title: "Sintel" });
     setNowPlayingMetadata(null);
     expect(videoSourceFor(URL).metadata).toBeUndefined();
+  });
+});
+
+describe("Auto and a Dolby Vision Original", () => {
+  const DV = { offered: true, supplementalCodecs: "dvh1.08.06/db1p" };
+  // A SHIELD on a Dolby Vision TV.
+  const base = {
+    platformClass: "android-tv" as const,
+    range: "pq" as const,
+    hls: DV,
+    sourceIsDolbyVision: true,
+    dolbyVisionProfiles: [4, 5, 8, 9],
+    displayHdrTypes: [1, 2, 3],
+  };
+
+  it("keeps it where the display and the decoder show it", () => {
+    expect(autoWithholdsOriginal(base)).toBe(false);
+  });
+
+  it("leaves it out on an HDR10-only TV, and without a decoder for the profile", () => {
+    expect(autoWithholdsOriginal({ ...base, displayHdrTypes: [2, 3] })).toBe(
+      true,
+    );
+    expect(autoWithholdsOriginal({ ...base, displayHdrTypes: null })).toBe(
+      true,
+    );
+    expect(autoWithholdsOriginal({ ...base, dolbyVisionProfiles: [5] })).toBe(
+      true,
+    );
+    expect(autoWithholdsOriginal({ ...base, dolbyVisionProfiles: null })).toBe(
+      true,
+    );
+  });
+
+  it("leaves it out of an unfiltered master, where nothing pins it", () => {
+    expect(autoWithholdsOriginal({ ...base, range: null })).toBe(true);
+  });
+
+  it("goes by the media payload until the verdict is in", () => {
+    for (const hls of [null, undefined]) {
+      expect(autoWithholdsOriginal({ ...base, hls })).toBe(true);
+      expect(
+        autoWithholdsOriginal({ ...base, hls, sourceIsDolbyVision: false }),
+      ).toBe(false);
+    }
+  });
+
+  it("keeps every other Original, a Dolby Vision file served as HDR10 included", () => {
+    const hdr10Tv = { ...base, displayHdrTypes: [2, 3] };
+    expect(autoWithholdsOriginal({ ...hdr10Tv, hls: { offered: true } })).toBe(
+      false,
+    );
+    expect(autoWithholdsOriginal({ ...hdr10Tv, hls: { offered: false } })).toBe(
+      false,
+    );
+  });
+
+  it("changes nothing off Android", () => {
+    for (const platformClass of ["apple-tv", "ios", "web"] as const) {
+      expect(
+        autoWithholdsOriginal({ ...base, platformClass, displayHdrTypes: [2] }),
+      ).toBe(false);
+    }
+  });
+
+  it("withholds exactly where no Dolby Vision preference would pin the rung", () => {
+    for (const range of ["pq", "sdr", null] as const) {
+      for (const displayHdrTypes of [[1, 2], [2], null]) {
+        for (const dolbyVisionProfiles of [[8], [5], null]) {
+          const url = `${MASTER}?${range ? `range=${range}&` : ""}direct=1`;
+          const pinned = dolbyVisionPreference({
+            url,
+            originalOffered: DV.offered,
+            supplementalCodecs: DV.supplementalCodecs,
+            dolbyVisionProfiles,
+            displayHdrTypes,
+          });
+          expect(
+            autoWithholdsOriginal({
+              ...base,
+              range,
+              displayHdrTypes,
+              dolbyVisionProfiles,
+            }),
+          ).toBe(pinned === null);
+        }
+      }
+    }
+  });
+
+  it("reads Dolby Vision from any of the payload's HDR fields", () => {
+    expect(
+      isDolbyVisionSource({
+        mediaQuality: { viewingExperience: { dolbyVision: true } },
+      }),
+    ).toBe(true);
+    expect(
+      isDolbyVisionSource({ mediaQuality: { format: "Dolby Vision, HDR10" } }),
+    ).toBe(true);
+    expect(isDolbyVisionSource({ hdr: "Dolby Vision, HDR10+" })).toBe(true);
+    expect(
+      isDolbyVisionSource({
+        hdr: "HDR10",
+        mediaQuality: {
+          format: "HDR10",
+          viewingExperience: { dolbyVision: false },
+        },
+      }),
+    ).toBe(false);
+    expect(isDolbyVisionSource({})).toBe(false);
+    expect(isDolbyVisionSource(null)).toBe(false);
   });
 });

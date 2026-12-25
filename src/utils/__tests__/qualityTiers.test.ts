@@ -622,6 +622,73 @@ describe("describeActiveQuality (the chrome badge)", () => {
     ).toBe("Auto · 4K · HDR");
   });
 
+  it("tells the copy rung from a transcode that declares the same average (Widow's Bay S1E2 on a phone)", () => {
+    // The source averages 14.6 Mbps, below the ladder's 4K target, so the
+    // transcoder caps its 4K rung at that same average. Only the peaks differ.
+    const lodging: DirectPlayInfo = {
+      hls: {
+        offered: true,
+        bandwidth: 24_413_401,
+        averageBandwidth: 14_623_483,
+        videoRange: "PQ",
+        supplementalCodecs: "dvh1.08.06/db1p",
+      },
+      file: { available: true, container: "mp4" },
+    };
+    const copyRung = {
+      size: { width: 3840, height: 2076 },
+      videoRange: "PQ",
+      bitrate: 14_751_483,
+      averageBitrate: 14_751_483,
+      peakBitrate: 24_547_801,
+    };
+    const transcodedRung = {
+      size: { width: 3840, height: 2076 },
+      videoRange: "PQ",
+      bitrate: 14_754_044,
+      averageBitrate: 14_754_044,
+      peakBitrate: 22_144_400,
+    };
+    expect(
+      describeActiveQuality({
+        tier: "auto",
+        info: lodging,
+        platformClass: "android",
+        videoTrack: copyRung,
+      }),
+    ).toBe("Original (Dolby Vision)");
+    expect(
+      describeActiveQuality({
+        tier: "auto",
+        info: lodging,
+        platformClass: "android",
+        videoTrack: transcodedRung,
+      }),
+    ).toBe("Auto · 4K · HDR");
+  });
+
+  it("never says Original on Auto when the source leaves the copy rung out", () => {
+    expect(
+      describeActiveQuality({
+        tier: "auto",
+        info: dvOffered,
+        platformClass: "android",
+        videoTrack: onOriginalRung,
+        originalInSource: false,
+      }),
+    ).toBe("Auto · 4K · HDR");
+    // The pinned tiers name the Original whatever the flag says.
+    expect(
+      describeActiveQuality({
+        tier: "original",
+        info: dvOffered,
+        platformClass: "android",
+        videoTrack: onOriginalRung,
+        originalInSource: false,
+      }),
+    ).toBe("Original (Dolby Vision)");
+  });
+
   it("on Auto says Original only when ABR is on the copy rung, on either platform", () => {
     expect(
       describeActiveQuality({
@@ -921,6 +988,22 @@ describe("resolveTierSourceURL with a range", () => {
         "sdr",
       ),
     ).toBe("https://t.example.com/stream/abc/file");
+  });
+
+  it("leaves the Original rung out of Auto when told to, and touches no other tier", () => {
+    const resolve = (tier: "auto" | "original" | "transcode") =>
+      resolveTierSourceURL(
+        `${MASTER}?token=x`,
+        tier,
+        OFFERED,
+        "android-tv",
+        null,
+        "pq",
+        false,
+      );
+    expect(resolve("auto")).toBe(`${MASTER}?token=x&range=pq`);
+    expect(resolve("transcode")).toBe(`${MASTER}?token=x&range=pq`);
+    expect(resolve("original")).toBe(`${MASTER}?token=x&direct=only`);
   });
 
   it("ignores the range off Android and when none was resolved", () => {

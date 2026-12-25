@@ -337,7 +337,15 @@ the decisions made where the doc left them open, and the work items that now sit
    negotiation answer (`pq → sdr → none`, same tier, at position) and enables media3's
    mixed-MIME adaptation only on the `sdr` master, so Auto can reach the HEVC 2160 rung.
    Behind a device-local "HDR and 4K Auto" preference (on by default); Apple keeps the mixed
-   master in this pass. Dolby Vision under Auto (preferred MIME on `pq`) follows separately.
+   master in this pass. Dolby Vision under Auto is a preferred MIME type on `pq`: where the
+   display and decoder show it, Auto pins the Dolby Vision Original rung.
+10. **Auto leaves out a Dolby Vision Original it cannot pin (Android, 2026-12-24).** On a TV
+   without Dolby Vision, media3 plays that rung as plain HEVC, adapts between it and the HDR10
+   rungs, and rebuilds the video decoder on every move. Auto then asks for the default master
+   (no `direct=1`), so it adapts across the transcoded ladder only. Until the verdict is in,
+   the media payload decides (`mediaQuality.viewingExperience.dolbyVision`, or "Dolby Vision"
+   in `format` / `hdr`). Every other Original stays in Auto, **Original** stays pickable, and
+   Apple is unchanged. The rule is `autoWithholdsOriginal` in `src/utils/videoRange.ts`.
 
 ### 11.2 Work items for the Next.js backend
 

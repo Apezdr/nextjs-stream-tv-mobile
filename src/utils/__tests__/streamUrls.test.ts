@@ -8,6 +8,7 @@ import {
   isFileTierURL,
   isPinnedTierURL,
   rangeParamOf,
+  requestsOriginalRung,
   stripDirectParam,
   stripRangeParam,
   withDirectParam,
@@ -312,6 +313,34 @@ describe("tier and range controls together", () => {
     expect(withRangeParam(`${MASTER}?range=sdr&direct=only`, "pq")).toBe(
       `${MASTER}?direct=only`,
     );
+  });
+});
+
+describe("requestsOriginalRung", () => {
+  it("is true only for a master that asks for the copy rung", () => {
+    expect(requestsOriginalRung(withDirectParam(MASTER))).toBe(true);
+    expect(
+      requestsOriginalRung(withDirectParam(withRangeParam(MASTER, "pq"))),
+    ).toBe(true);
+    expect(requestsOriginalRung(withDirectOnlyParam(MASTER_WITH_TOKEN))).toBe(
+      true,
+    );
+    expect(requestsOriginalRung(MASTER)).toBe(false);
+    expect(requestsOriginalRung(withRangeParam(MASTER_WITH_TOKEN, "pq"))).toBe(
+      false,
+    );
+    expect(
+      requestsOriginalRung(stripDirectParam(withDirectParam(MASTER))),
+    ).toBe(false);
+  });
+
+  it("is false for the file tier, other URLs and no URL", () => {
+    expect(requestsOriginalRung(`${FILE}?direct=1`)).toBe(false);
+    expect(requestsOriginalRung("https://example.com/video.mp4?direct=1")).toBe(
+      false,
+    );
+    expect(requestsOriginalRung(null)).toBe(false);
+    expect(requestsOriginalRung(undefined)).toBe(false);
   });
 });
 

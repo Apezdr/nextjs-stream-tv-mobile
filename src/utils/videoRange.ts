@@ -271,10 +271,84 @@ export function dolbyVisionPreference(
 ): SourcePolicy | null {
   if (rangeParamOf(input.url) !== "pq") return null;
   if (isDirectOnlyURL(input.url) || isFileTierURL(input.url)) return null;
-  if (!input.originalOffered) return null;
-  const profile = dolbyVisionProfileOf(input.supplementalCodecs);
-  if (profile === null) return null;
-  if (!input.displayHdrTypes?.includes(HDR_TYPE_DOLBY_VISION)) return null;
-  if (!input.dolbyVisionProfiles?.includes(profile)) return null;
+  if (!showsDolbyVisionRung(input)) return null;
   return { preferredVideoMimeTypes: ["video/dolby-vision"] };
+}
+
+/** Whether the title offers a DV Original rung this display and decoder take. */
+function showsDolbyVisionRung(
+  input: Omit<DolbyVisionPreferenceInput, "url">,
+): boolean {
+  if (!input.originalOffered) return false;
+  const profile = dolbyVisionProfileOf(input.supplementalCodecs);
+  if (profile === null) return false;
+  if (!input.displayHdrTypes?.includes(HDR_TYPE_DOLBY_VISION)) return false;
+  return !!input.dolbyVisionProfiles?.includes(profile);
+}
+
+/** The parts of a media payload that say what its HDR format is. */
+interface HdrFormatFacts {
+  hdr?: string;
+  mediaQuality?: {
+    format?: string;
+    viewingExperience?: { dolbyVision?: boolean };
+  };
+}
+
+/**
+ * Whether the media payload calls the title's file Dolby Vision, whatever the
+ * profile. Known before the verdict, which can land after Auto has opened.
+ */
+export function isDolbyVisionSource(
+  data: HdrFormatFacts | null | undefined,
+): boolean {
+  const quality = data?.mediaQuality;
+  return (
+    quality?.viewingExperience?.dolbyVision === true ||
+    /dolby\s*vision/i.test(`${quality?.format ?? ""} ${data?.hdr ?? ""}`)
+  );
+}
+
+export interface AutoOriginalInput {
+  platformClass: PlatformClass;
+  /** The range Auto's master will ask for. */
+  range: StreamVideoRange | null;
+  /** The verdict's `hls` block; null or undefined while there is no verdict. */
+  hls: { offered: boolean; supplementalCodecs?: string } | null | undefined;
+  /** `isDolbyVisionSource` of the payload, used until the verdict is in. */
+  sourceIsDolbyVision: boolean;
+  dolbyVisionProfiles: number[] | null | undefined;
+  displayHdrTypes: number[] | null | undefined;
+}
+
+/**
+ * Whether Auto must leave the Original rung out of its master (Android only):
+ * the rung is Dolby Vision and `dolbyVisionPreference` will not pin it.
+ *
+ * Without a DV decoder media3 plays that rung as plain HEVC and adapts between
+ * it and the HDR10 rungs, and rebuilds the video decoder on every move. With
+ * one, it never moves to an unpinned DV rung at all. So the rung is worth
+ * having only where it is pinned. Every other Original (SDR, HDR10) stays in
+ * Auto, and the Original tier is not affected.
+ */
+export function autoWithholdsOriginal(input: AutoOriginalInput): boolean {
+  if (
+    input.platformClass !== "android" &&
+    input.platformClass !== "android-tv"
+  ) {
+    return false;
+  }
+  // No verdict yet: whether the server signals DV is unknown, and so is the
+  // profile the preference needs, so nothing could pin the rung.
+  if (!input.hls) return input.sourceIsDolbyVision;
+  if (!input.hls.supplementalCodecs) return false;
+  return (
+    input.range !== "pq" ||
+    !showsDolbyVisionRung({
+      originalOffered: input.hls.offered,
+      supplementalCodecs: input.hls.supplementalCodecs,
+      dolbyVisionProfiles: input.dolbyVisionProfiles,
+      displayHdrTypes: input.displayHdrTypes,
+    })
+  );
 }

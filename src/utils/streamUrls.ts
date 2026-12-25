@@ -146,6 +146,19 @@ export function isDirectOnlyURL(url: string | null | undefined): boolean {
   return parts.query.split("&").includes("direct=only");
 }
 
+/**
+ * True when the source asks for the Original copy rung: a master carrying
+ * `direct=1` or `direct=only`. The default master, with or without a
+ * `range`, holds transcoded rungs only.
+ */
+export function requestsOriginalRung(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const parts = splitURL(url);
+  if (parts.path.match(STREAM_TAIL_RE)?.[2] !== "master.m3u8") return false;
+  const params = parts.query.split("&");
+  return params.includes("direct=1") || params.includes("direct=only");
+}
+
 /** The same URL without any `direct` param. Idempotent. */
 export function stripDirectParam(url: string): string {
   const parts = splitURL(url);
