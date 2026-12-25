@@ -483,6 +483,10 @@ export function useQualityTier({
   // stale prop back while it lasts.
   const pendingMasterRef = useRef<string | null>(null);
 
+  // See QualityTierController.positionHintRef. Per ITEM: cleared when the
+  // engine moves to another one (applyEpisodeSource).
+  const positionHintRef = useRef(0);
+
   const applyEpisodeSource = useCallback(
     (
       masterURL: string,
@@ -506,6 +510,10 @@ export function useQualityTier({
       videoRangeRef.current = range;
       sourceIsDolbyVisionRef.current = nextIsDolbyVision;
       dvDroppedRef.current = false;
+      // So did the position: left in place, a tier switch or a recovery
+      // before the new item reported one seeked it to where the PREVIOUS
+      // item was, and the heartbeat saved that as the new item's progress.
+      positionHintRef.current = 0;
       pendingMasterRef.current = canonicalVideoId(masterURL);
       // With the new item's verdict (episodeAwaitsVerdict), Auto can carry
       // and pin its Dolby Vision Original. Only the decoders' profile list
@@ -565,8 +573,6 @@ export function useQualityTier({
       sourceIsDolbyVisionRef.current,
     );
   }, [sourceReady, videoURL, overrideSourceURL, applyEpisodeSource]);
-
-  const positionHintRef = useRef(0);
 
   // Disposer of the resume guard armed by the last swap (see resumeGuard).
   const resumeGuardRef = useRef<(() => void) | null>(null);

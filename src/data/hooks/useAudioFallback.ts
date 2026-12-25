@@ -16,6 +16,7 @@ import {
   HlsAudioGroupInfo,
   getCachedAudioGroups,
 } from "@/src/utils/hlsAudioFormats";
+import { applyResumePosition } from "@/src/utils/resumeGuard";
 import { videoSourceFor } from "@/src/utils/videoRange";
 
 interface Options {
@@ -23,6 +24,12 @@ interface Options {
   player: VideoPlayer;
   preferredLanguages: string[];
   fallbackTimeoutMs?: number;
+  /**
+   * The session's best-known position (QualityTierController.positionHintRef)
+   * for a reload that happens while the player reports 0: a codec error on a
+   * source that is still preparing, with the resume seek not yet landed.
+   */
+  positionHintRef?: React.RefObject<number>;
 }
 
 // The next track to try after a codec error, or null when every track has
@@ -96,6 +103,7 @@ export function useAudioFallback({
   player,
   preferredLanguages,
   fallbackTimeoutMs = 5000,
+  positionHintRef,
 }: Options): string | null {
   // — Refs for mutable values, so callbacks never have to change —
   const triedRef = useRef<Set<string>>(new Set());
@@ -121,6 +129,10 @@ export function useAudioFallback({
   // (including routine ABR switches). Comparing by value here is what stops
   // those spurious events from resetting the fallback's state.
   const lastKnownTrackRef = useRef<AudioTrack | null>(null);
+  // Disposer of the resume guard armed by the last reload (see resumeGuard).
+  const resumeGuardRef = useRef<(() => void) | null>(null);
+  const positionHintRefRef = useRef(positionHintRef);
+  positionHintRefRef.current = positionHintRef;
 
   // — Single state for error, only updated when it actually changes —
   const [error, setErrorState] = useState<string | null>(null);
@@ -197,8 +209,12 @@ export function useAudioFallback({
     internalSwitchRef.current = next;
 
     try {
-      // Preserve current playback position before replace
-      const currentTime = player.currentTime || 0;
+      // Preserve current playback position before replace. A player that
+      // is mid-error or still preparing reports 0 although the session has
+      // a position; fall back to the last one observed.
+      const observed = player.currentTime || 0;
+      const currentTime =
+        observed > 0 ? observed : (positionHintRefRef.current?.current ?? 0);
       console.log(
         `[useAudioFallback] Falling back to audio track ${audioTrackKey(next)} ` +
           `(${next.language}, ${next.name ?? next.label}, ` +
@@ -219,11 +235,20 @@ export function useAudioFallback({
         // Harmless on Android, where the selection override is player-level.
         player.audioTrack = next;
 
-        // Restore the position after replace
+        // Restore the position after replace. Through the guard, never a
+        // bare assignment: the source commits asynchronously, and a seek
+        // that lands first is reset away — playback restarted at 0:00 and
+        // the heartbeat then saved that over the real position. The guard
+        // also holds position writes until the seek has landed.
         if (currentTime > 0) {
-          player.currentTime = currentTime;
+          resumeGuardRef.current?.();
+          resumeGuardRef.current = applyResumePosition(
+            player,
+            currentTime,
+            "useAudioFallback",
+          );
           console.log(
-            `[useAudioFallback] Restored current time: ${currentTime}s after audio track fallback`,
+            `[useAudioFallback] Restoring ${currentTime}s after audio track fallback (player reported ${observed}s)`,
           );
         }
 
@@ -311,6 +336,8 @@ export function useAudioFallback({
     return () => {
       subs.forEach((s) => s.remove());
       clearTimer();
+      resumeGuardRef.current?.();
+      resumeGuardRef.current = null;
     };
   }, [player]); // 👉 only re-run if the player instance itself changes
 

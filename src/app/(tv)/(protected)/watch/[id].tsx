@@ -255,11 +255,18 @@ export default function WatchPage() {
   const activeBufferOptionsRef = useRef(activeBufferOptions);
   activeBufferOptionsRef.current = activeBufferOptions;
 
+  // The player has no source until content is loaded AND the quality
+  // preference has resolved (a remembered Direct Play or Original waits for
+  // the verdict, Auto on a Dolby Vision title likewise). Until then `player`
+  // is expo-video's source-less placeholder, and the real player is built
+  // the moment this clears — so everything that acts on "the player that
+  // plays this title" (the resume seek above all) keys on the same value.
+  const awaitingSource = loading || !quality.sourceReady;
+
   // Step 1: Create optimized player with deferred setup (no automatic watch history application)
   const { player, setupPlayer, notifySourceReplaced } = useOptimizedVideoPlayer(
-    // Only load a source once content is loaded AND the quality preference
-    // has resolved — the hook pins its first URL for the life of the mount.
-    loading || !quality.sourceReady ? null : playbackSourceURL,
+    // The hook pins its first URL for the life of the mount.
+    awaitingSource ? null : playbackSourceURL,
     undefined, // No setup callback - we'll use setupPlayer manually
     true, // deferSetup = true
   );
@@ -305,7 +312,11 @@ export default function WatchPage() {
   } = useWatchHistoryApplication({
     player,
     videoData: effectiveVideoData,
-    contentLoading: loading,
+    // Not `loading` alone: the media payload usually lands before the
+    // verdict, and a resume applied in that gap went to the placeholder
+    // player. The real one then started at 0:00 and the heartbeat wrote that
+    // over the saved position.
+    contentLoading: awaitingSource,
   });
 
   // Step 3: Setup player once watch history application is complete
@@ -400,6 +411,7 @@ export default function WatchPage() {
     player,
     preferredLanguages: ["en"],
     fallbackTimeoutMs: 5000,
+    positionHintRef: quality.positionHintRef,
   });
 
   // Enable playback + presence tracking, keyed by the canonical identity URL
@@ -447,8 +459,7 @@ export default function WatchPage() {
     player,
     quality,
     videoURL: playbackSourceURL,
-    enabled:
-      !((loading || !quality.sourceReady) && !currentEpisodeData) && !!player,
+    enabled: !(awaitingSource && !currentEpisodeData) && !!player,
     isHandlingError: tierFallback.isHandling,
     preferredLanguages: ["en"],
     getPlaybackSessionId: getSessionId,
@@ -700,8 +711,16 @@ export default function WatchPage() {
 
           // Apply resume position from watch history
           const watchHistory = newEpisodeData.watchHistory;
-          if (watchHistory && watchHistory.playbackTime > 0) {
-            const resumeTime = Math.max(0, watchHistory.playbackTime - 2);
+          const resumeTime =
+            watchHistory && watchHistory.playbackTime > 0
+              ? Math.max(0, watchHistory.playbackTime - 2)
+              : 0;
+          // The best-known position is this episode's now. The outgoing one
+          // can still report a position while the replace is in flight, and
+          // a tier switch or recovery before the new episode's first report
+          // would seek it there.
+          quality.positionHintRef.current = resumeTime;
+          if (resumeTime > 0) {
             console.log(`[WatchPage] Resuming new episode from ${resumeTime}s`);
             // Survives the async source commit (see resumeGuard).
             applyResumePosition(player, resumeTime, "WatchPage");
@@ -778,6 +797,7 @@ export default function WatchPage() {
       markWatchHistoryApplied,
       quality.applyEpisodeSource,
       quality.episodeAwaitsVerdict,
+      quality.positionHintRef,
     ],
   );
 
@@ -793,8 +813,7 @@ export default function WatchPage() {
   // Only show full loading screen for initial page load, not during episode
   // switching. Quality-source resolution (preference hydration + bounded
   // verdict wait) is part of initial loading.
-  const showFullLoading =
-    (loading || !quality.sourceReady) && !currentEpisodeData;
+  const showFullLoading = awaitingSource && !currentEpisodeData;
 
   // Tell the app we're in "watch" mode and optimize queries for video playback
   useEffect(() => {
