@@ -45,6 +45,14 @@ function isUsableDuration(duration: number): boolean {
 // to park; it should never be reached on a healthy clip.
 const VIDEO_READY_TIMEOUT_MS = 10000;
 
+// The least time between two requests for new banner links after a clip fails.
+// The links can stop working while the app is open: the server picks who makes
+// each clip (the transcoder, or the media processor) when the banner is asked
+// for, and a transcoder that goes down afterwards takes its links with it. The
+// server trusts its last "transcoder is up" answer for 30 s, so asking sooner
+// can return the same dead links.
+const LINK_REFRESH_MIN_MS = 30000;
+
 // ---- DIAGNOSTICS ---------------------------------------------------------
 // Flip to `__DEV__` to trace the banner state machine. Off by default: these
 // fire on every phase change, status change and heartbeat, and in a
@@ -89,8 +97,25 @@ export default function TVBanner({ style }: TVBannerProps) {
     data: bannerData,
     isLoading: isBannerLoading,
     error: bannerError,
+    refetch: refetchBanner,
   } = useBanner();
   const [currentBannerIndex, setCurrentBannerIndex] = useState(0);
+
+  // Ask the server for the banner again when a clip is given up on, so the
+  // slides that follow get links that work (see LINK_REFRESH_MIN_MS). Rotation
+  // does not wait for the answer, and a failed request leaves the list as it
+  // is. Read through a ref so the callback stays stable: refetch changes with
+  // every answer, and naming it in the effects below would re-run them.
+  const refetchBannerRef = useRef(refetchBanner);
+  refetchBannerRef.current = refetchBanner;
+  const lastLinkRefreshRef = useRef(0);
+  const refreshLinks = useCallback((reason: string) => {
+    const now = Date.now();
+    if (now - lastLinkRefreshRef.current < LINK_REFRESH_MIN_MS) return;
+    lastLinkRefreshRef.current = now;
+    console.log(`[TVBanner] Clip failed (${reason}), asking for new links`);
+    refetchBannerRef.current();
+  }, []);
 
   // Banner phase state machine
   const [currentPhase, setCurrentPhase] = useState<BannerPhase>("image");
@@ -197,7 +222,18 @@ export default function TVBanner({ style }: TVBannerProps) {
   // Get current banner item with type safety
   const currentBanner = useMemo(() => {
     if (!bannerData || bannerData.length === 0) return null;
-    return bannerData[currentBannerIndex] as BannerItem;
+    // A refreshed list can be shorter than the slide we are on. Show the first
+    // slide in that render; the effect below moves the index there. Returning
+    // nothing would pause the machine and swap the banner for the "no content"
+    // placeholder, which unmounts the VideoView.
+    return (bannerData[currentBannerIndex] ?? bannerData[0]) as BannerItem;
+  }, [bannerData, currentBannerIndex]);
+
+  // Go on from the first slide when a refresh leaves the index past the end.
+  useEffect(() => {
+    if (bannerData?.length && currentBannerIndex >= bannerData.length) {
+      setCurrentBannerIndex(0);
+    }
   }, [bannerData, currentBannerIndex]);
 
   // Fade volume in or out over duration
@@ -354,6 +390,7 @@ export default function TVBanner({ style }: TVBannerProps) {
           dbg(`Banner has video clip, pre-loading video`);
           dbg("IMAGE-SELECT-CLIP", {
             url: shortURL(currentBanner.clipVideoURL),
+            source: currentBanner.clipSource,
             watchdogMs: VIDEO_READY_TIMEOUT_MS,
           });
           setCurrentVideoURL(currentBanner.clipVideoURL);
@@ -372,6 +409,7 @@ export default function TVBanner({ style }: TVBannerProps) {
               `[BannerDbg] WATCHDOG-FIRED after ${VIDEO_READY_TIMEOUT_MS}ms — clip never became playable`,
               JSON.stringify(diagRef.current),
             );
+            refreshLinks("not playable in time");
             setCurrentPhase("nextSlide");
           }, VIDEO_READY_TIMEOUT_MS);
         } else {
@@ -469,6 +507,7 @@ export default function TVBanner({ style }: TVBannerProps) {
     player,
     isVideoReady,
     fadeVolume,
+    refreshLinks,
   ]);
 
   // Navigate to next banner and reset state machine
@@ -620,7 +659,24 @@ export default function TVBanner({ style }: TVBannerProps) {
         currentPhaseRef.current === "image"
       ) {
         dbg("Clip failed to load, rotating without waiting for the watchdog");
+        refreshLinks("failed to load");
         setCurrentPhase("nextSlide");
+        return;
+      }
+      // A clip that errors while it is on screen: fade back to the picture and
+      // rotate. On Android expo-video reports the failure as `error` and holds
+      // back the `idle` that the branch further down listens for, so without
+      // this the last frame stayed up until the 60 s fallback. Reads the refs
+      // for the same reason as the check above.
+      if (
+        status === "error" &&
+        currentVideoURLRef.current &&
+        (currentPhaseRef.current === "fadeToVideo" ||
+          currentPhaseRef.current === "video")
+      ) {
+        dbg("Clip failed while on screen, fading back to image");
+        refreshLinks("failed while playing");
+        setCurrentPhase("fadeToImage");
         return;
       }
       if (status === "readyToPlay" && currentVideoURL) {
@@ -749,6 +805,7 @@ export default function TVBanner({ style }: TVBannerProps) {
     isVideoReady,
     videoDuration,
     advancePhase,
+    refreshLinks,
   ]);
 
   // LEVEL-triggered readiness, alongside the edge-triggered listener above.

@@ -386,7 +386,11 @@ export interface BannerItem {
   backdropBlurhash: string;
   logo: string;
   id: string;
-  clipVideoURL?: string; // Optional video clip URL for enhanced banner experience
+  // Preview clip for the TV banner: an MP4 file or an HLS playlist. Play it as
+  // sent. The link can stop working while the app is open (contract §8).
+  clipVideoURL?: string | null;
+  // Who makes the clip. For logs only; never decide anything on it.
+  clipSource?: "transcoder" | "processor";
   metadata: {
     trailer_url: string;
     overview: string;

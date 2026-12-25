@@ -860,10 +860,47 @@ outside this table is sent; a new field has to be added on the server first.
 | `metadata.release_date` | string | `YYYY-MM-DD`, the sort key |
 | `metadata.trailer_url` | string, optional | |
 | `metadata.logo_path`, `metadata.backdrop_path` | string, optional | TMDB image paths (relative) |
-| `clipVideoURL` | string, optional | Only with `isTVdevice=true`, and only for movies with a video and a duration. Up to 50 s clip for the background preview. Always `video/mp4` with a `Content-Length`. May run longer than 50 s, because the clip starts on the keyframe before the requested start. The first request for a clip the server has not made yet takes a few seconds (copy) or 20 s or more (encode); after that it is served from the server's cache |
+| `clipVideoURL` | string or `null`, optional | Only with `isTVdevice=true`, and only for movies with a video and a duration. Up to 50 s clip for the background preview. **Play it exactly as sent.** Its form follows `clipSource`: an MP4 file (`video/mp4` with a `Content-Length`) or an HLS playlist (`master.m3u8?…`). The link can stop working while the app is open; see "When a clip fails" below |
+| `clipSource` | `"transcoder"` \| `"processor"`, optional | Who makes the clip. Sent only with a `clipVideoURL`. **For logs, not for decisions in the app** |
+
+#### Who makes the clip
+
+Since 25 December 2026 the server picks the maker of each clip at the moment
+the banner is asked for:
+
+| `clipSource` | Who makes the clip | `clipVideoURL` is |
+| --- | --- | --- |
+| `transcoder` | The transcoder, where the server has one and it is up | An HLS playlist, SDR, 1080p or the title's own height if that is lower |
+| `processor` | The media processor, in every other case | An MP4 file. May run longer than 50 s, because the clip starts on the keyframe before the requested start. The first request for a clip the server has not made yet takes a few seconds (copy) or 20 s or more (encode); after that it is served from the server's cache |
+
+#### When a clip fails
+
+A `transcoder` link stops working when the transcoder goes down. The server
+would hand out `processor` links for the same movies, so the TV banner asks
+for the banner again when it gives up on a clip (`refreshLinks` in
+`TVBanner.tsx`):
+
+- It gives up when the player reports an error, before or during the clip, or
+  when the clip is not playable 10 s after it was selected.
+- **At most one such request every 30 seconds.** The server trusts its last
+  "transcoder is up" answer for up to 30 s, so the first answer can still
+  carry the dead links; the next failure after that gets good ones.
+- The slides keep rotating meanwhile. The banner does not hold a slide or
+  retry the same clip, and a failed request leaves the list as it is.
+- A failure is not always a dead link: a clip that is still being made can
+  answer `429` or take longer than 10 s. The answer then carries the same
+  link, and the clip usually plays the next time round.
+- `processor` links keep working after the transcoder returns; the app gets
+  `transcoder` links again the next time it asks.
+- No cache-busting: the endpoint answers with an `ETag` and `no-cache`, and
+  the answer changes when the links do.
+- A new list shorter than the current slide's position goes on from the
+  first slide.
+
+The phone banner does not play clips and never asks again for this reason.
 
 The app's `BannerItem` type declares the subset it reads: `id`, `title`,
-`type`, `backdrop`, `backdropBlurhash`, `logo`, `clipVideoURL`, and
+`type`, `backdrop`, `backdropBlurhash`, `logo`, `clipVideoURL`, `clipSource`, and
 `metadata.overview` / `genres` / `vote_average` / `release_date` / `trailer_url`.
 
 #### Empty library and errors
@@ -874,7 +911,8 @@ The app's `BannerItem` type declares the subset it reads: `id`, `title`,
 - Server failure: **500** with `{ "error": "Failed to fetch banner media", "details": "…" }`.
 
 **UI usage:** rotating hero; optional video clip when `clipVideoURL` present; logo + backdrop + overview/genres/rating.
-Fetched on mount and on app foreground only (no interval polling).
+Fetched on mount, on app foreground and, on TV, after a clip fails (at most
+once every 30 s). No interval polling.
 
 ---
 
