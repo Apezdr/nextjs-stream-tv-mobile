@@ -2,8 +2,10 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { SubtitleStyle, SubtitleBackgroundOption } from "./CaptionControls";
-
+import {
+  SubtitleStyle,
+  SubtitleBackgroundOption,
+} from "@/src/constants/subtitleStyles";
 import { CaptionClockSource, useCaptionCue } from "@/src/hooks/useCaptionCue";
 import { useCaptionTrack } from "@/src/hooks/useCaptionTrack";
 import { useCaptionGenerationStore } from "@/src/stores/captionGenerationStore";
@@ -44,17 +46,14 @@ interface SubtitlePlayerProps {
    */
   scale?: number;
   /**
-   * The room the player's controls take at the top and the bottom of the
-   * picture while they are on screen. A caption anchored to one of those
-   * edges is drawn clear of it, with less padding so that it takes less of
-   * the picture. Null or left out while the controls are hidden.
+   * The room the player's controls take at the edges of the picture while
+   * they are on screen. A caption anchored to the top or the bottom is
+   * drawn clear of the controls there, with less padding so that it takes
+   * less of the picture; with a panel at the right, every caption is
+   * centred in the rest of the picture. Null or left out while nothing is
+   * in the way.
    */
   controlsInset?: CaptionControlsInset | null;
-  /**
-   * Draw nothing. The track still loads, so the caption is back the moment
-   * this is false again. For a layout with no free place for a caption.
-   */
-  hidden?: boolean;
 }
 
 /**
@@ -80,7 +79,6 @@ const SubtitlePlayer = memo(
     selectedSubtitleOpacity,
     scale = 1,
     controlsInset = null,
-    hidden = false,
   }: SubtitlePlayerProps) => {
     const track = selectedCaptionLanguage
       ? captionURLs?.[selectedCaptionLanguage]
@@ -120,7 +118,9 @@ const SubtitlePlayer = memo(
     // Beside the controls the caption keeps only a little padding above and
     // below: the full padding is as tall as a line of text, and the room
     // between the controls is small.
-    const besideControls = controlsInset !== null;
+    const besideControls =
+      controlsInset !== null &&
+      (controlsInset.top > 0 || controlsInset.bottom > 0);
     // Use selected style and apply the selected background to textStyle.backgroundColor
     const textStyle = useMemo(() => {
       const chosen = selectedSubtitleStyle?.textStyle;
@@ -154,22 +154,35 @@ const SubtitlePlayer = memo(
     // The controls' edge when it is further in than the caption's own.
     const topEdge = Math.max(edge, controlsInset?.top ?? 0);
     const bottomEdge = Math.max(edge, controlsInset?.bottom ?? 0);
+    // A panel at the right: the caption is centred in what it leaves.
+    const rightEdge = controlsInset?.right ?? 0;
     // Honour the cue's position (ASS {\an8} / VTT line:): top-anchored cues
     // sit at the top edge, middle ones centre on the picture.
     const containerStyle = useMemo(() => {
       if (cue?.position === "top") {
-        return [styles.subtitleContainer, { top: topEdge, bottom: undefined }];
+        return [
+          styles.subtitleContainer,
+          { top: topEdge, bottom: undefined, right: rightEdge },
+        ];
       }
       if (cue?.position === "middle") {
         return [
           styles.subtitleContainer,
-          { top: 0, bottom: 0, justifyContent: "center" as const },
+          {
+            top: 0,
+            bottom: 0,
+            right: rightEdge,
+            justifyContent: "center" as const,
+          },
         ];
       }
-      return [styles.subtitleContainer, { bottom: bottomEdge }];
-    }, [cue?.position, topEdge, bottomEdge]);
+      return [
+        styles.subtitleContainer,
+        { bottom: bottomEdge, right: rightEdge },
+      ];
+    }, [cue?.position, topEdge, bottomEdge, rightEdge]);
 
-    if (!subtitleUrl || hidden) return null;
+    if (!subtitleUrl) return null;
     if (!cue) {
       if (!statusLine) return null;
       return (
@@ -230,7 +243,7 @@ const styles = StyleSheet.create({
     right: 0,
   },
   // The base the library used to draw with; the caption style sheet's own
-  // size and weight (CaptionControls) layer on top.
+  // size and weight (constants/subtitleStyles) layer on top.
   subtitleText: {
     alignSelf: "center",
     backgroundColor: "transparent",

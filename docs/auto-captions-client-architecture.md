@@ -453,15 +453,16 @@ Built on 2026-12-25. What is above is the design; this section says where it liv
 | The state machine for the selected track | `src/hooks/useCaptionTrack.ts` |
 | Tracks being generated or failed, by track URL | `src/stores/captionGenerationStore.ts` |
 | The status line over the picture | `src/components/Video/SubtitlePlayer.tsx` |
-| Chips and language list | `src/components/Video/CaptionControls.tsx`, `src/components/Mobile/Video/MobileCaptionControls.tsx` |
+| Chips and language list (mobile) | `src/components/Mobile/Video/MobileCaptionControls.tsx` |
+| Language list (TV): the Captions tab of the player's settings panel | `src/components/Video/PlayerPanel/CaptionsTab.tsx` |
 
 ### What the app does
 
 1. The selected track's `url` is fetched as the media payload gives it. A track that is a file answers with the file. A track with no file yet answers `202` and a job stub, and that GET starts the job.
 2. The app then asks `GET /api/authenticated/captions/jobs/:jobId?serverId=<the track's sourceServerId>` every 3 seconds.
-3. While it waits, the track's chip reads `… — Generating… 42%`, its row in the language list has `Generating… 42%` under the name, and the picture shows `Generating captions… 42%` where the captions will be.
+3. While it waits, the track's row in the language list has `Generating… 42%` under the name, and the picture shows `Generating captions… 42%` where the captions will be. On mobile the track's chip also reads `… — Generating… 42%`.
 4. On `succeeded` the same `url` is fetched again and the captions show.
-5. On a failure the chip reads `… — Couldn't generate`, the list row and the picture give the reason, and choosing the track again tries again. The line over the picture goes away after 8 seconds.
+5. On a failure the list row and the picture give the reason, the mobile chip reads `… — Couldn't generate`, and choosing the track again tries again. The line over the picture goes away after 8 seconds.
 
 ### Differences from the design above
 
@@ -473,7 +474,7 @@ Built on 2026-12-25. What is above is the design; this section says where it liv
 - **Keyed by URL, not by label.** `English - Auto Generated` is a different track on every episode, and the TV player changes episode in place.
 - **A status line over the picture.** The design has only the menu row. On TV the controls hide, and an episode can start by itself with a generated track remembered, so the picture says why there are no captions yet.
 - **The remembered choice is still the label** (`subtitlePreferencesStore.preferredLanguage`), not the `{ srcLang, preferAuto, hearingImpaired }` fingerprint. `pickDefaultCaptionLabel` gets the same results from the label conventions: the remembered track itself; else a written track in the same language; else that language's generated track; else written English; else the first written track. A viewer with nothing remembered never opens on a generated track. Unlike the design, a viewer whose language is not on the title still gets written English or the first written track, as before.
-- **The menu order is not changed.** Generated tracks are not sorted to the top. The row keeps its two chips; the selected track always has one.
+- **The menu order is not changed.** Generated tracks are not sorted to the top. On mobile the row keeps its two chips, and the selected track always has one. The TV player has no chips: one Captions button names the selected track ("English (Auto)"), and the list is in the settings panel.
 
 ### Checking it
 

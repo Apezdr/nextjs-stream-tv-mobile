@@ -1,6 +1,7 @@
-// The caption row, on TV and on mobile, for a track the server generates on
+// The mobile player's caption row, for a track the server generates on
 // demand: the row says what the track is doing, the selected track is always
-// on the row, and choosing a failed track again tries it again.
+// on the row, and choosing a failed track again tries it again. The TV
+// player's is in PlayerPanel/__tests__/PlayerSettingsPanel.test.tsx.
 jest.mock("@react-native-async-storage/async-storage", () =>
   jest.requireActual(
     "@react-native-async-storage/async-storage/jest/async-storage-mock",
@@ -19,11 +20,9 @@ import {
 } from "react-test-renderer";
 
 import MobileCaptionControls from "@/src/components/Mobile/Video/MobileCaptionControls";
-import CaptionControls from "@/src/components/Video/CaptionControls";
 import { useCaptionGenerationStore } from "@/src/stores/captionGenerationStore";
 
-// The TV row is a FlatList, which batches its cells on a timer; held still
-// here so it cannot fire after a test has finished.
+// Nothing the menu schedules may fire after a test has finished.
 // Every menu a test opens is closed after it, so none is left listening to
 // the store during the next test.
 const opened = new Set<ReactTestRenderer>();
@@ -102,13 +101,12 @@ const ticked = (root: ReactTestInstance) =>
     .filter((button) => button.findAllByProps({ name: "checkmark" }).length > 0)
     .map(labelOf);
 
-describe.each([
-  ["TV", CaptionControls],
-  ["mobile", MobileCaptionControls],
-] as const)("generated captions on the caption row (%s)", (_name, Controls) => {
+describe("generated captions on the caption row (mobile)", () => {
   function open(selectedCaptionLanguage: string | null | undefined) {
     const onCaptionLanguageChange = jest.fn();
-    const Component = Controls as React.ComponentType<Record<string, unknown>>;
+    const Component = MobileCaptionControls as React.ComponentType<
+      Record<string, unknown>
+    >;
     let renderer!: ReactTestRenderer;
     act(() => {
       renderer = create(

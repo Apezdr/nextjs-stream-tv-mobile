@@ -1,5 +1,6 @@
-// The Opacity row in the caption settings, on TV and on mobile: four
-// choices, the current one marked, and a press reports the new value.
+// The Opacity row in the mobile player's caption settings: four choices,
+// the current one marked, and a press reports the new value. The TV
+// player's is in PlayerPanel/__tests__/PlayerSettingsPanel.test.tsx.
 jest.mock("@react-native-async-storage/async-storage", () =>
   jest.requireActual(
     "@react-native-async-storage/async-storage/jest/async-storage-mock",
@@ -17,10 +18,8 @@ import {
 } from "react-test-renderer";
 
 import MobileCaptionControls from "@/src/components/Mobile/Video/MobileCaptionControls";
-import CaptionControls from "@/src/components/Video/CaptionControls";
 
-// The TV row is a FlatList, which batches its cells on a timer; held still
-// here so it cannot fire after a test has finished.
+// Nothing the menu schedules may fire after a test has finished.
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
@@ -44,21 +43,20 @@ const opacityChoices = (root: ReactTestInstance) =>
     String(node.props.accessibilityLabel ?? "").startsWith("Caption opacity"),
   );
 
-describe.each([
-  ["TV", CaptionControls, "onActivityReset"],
-  ["mobile", MobileCaptionControls, "onShowControls"],
-] as const)("caption opacity menu (%s)", (_name, Controls, activity) => {
+describe("caption opacity menu (mobile)", () => {
   function open(selectedSubtitleOpacity?: number) {
     const onSubtitleOpacityChange = jest.fn();
     const onActivity = jest.fn();
-    const Component = Controls as React.ComponentType<Record<string, unknown>>;
+    const Component = MobileCaptionControls as React.ComponentType<
+      Record<string, unknown>
+    >;
     let renderer!: ReactTestRenderer;
     act(() => {
       renderer = create(
         <Component
           selectedSubtitleOpacity={selectedSubtitleOpacity}
           onSubtitleOpacityChange={onSubtitleOpacityChange}
-          {...{ [activity]: onActivity }}
+          onShowControls={onActivity}
         />,
       );
     });
