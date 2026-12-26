@@ -1119,7 +1119,6 @@ export default function WatchPage() {
           player={player}
           videoInfo={videoInfo}
           overlayMode
-          onExitWatchMode={handleExit}
           onInfoPress={handleInfoPress}
           showCaptionControls={!!videoInfo?.captionURLs}
           showAudioControls={

@@ -1,7 +1,7 @@
 // src/components/Video/StandaloneVideoControls.tsx
-import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEvent } from "expo";
 import { Image } from "expo-image";
+import { useFocusEffect } from "expo-router";
 import { VideoPlayer } from "expo-video";
 import * as React from "react";
 import { memo, useEffect, useRef, useState, useCallback, useMemo } from "react";
@@ -11,29 +11,28 @@ import {
   Text,
   Pressable,
   Animated,
-  Modal,
   TVFocusGuideView,
   type LayoutChangeEvent,
 } from "react-native";
-import Reanimated, {
-  interpolate,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
 
-import AudioControls from "./AudioControls";
-import CaptionControls, {
+import EpisodeCarousel from "./EpisodeCarousel";
+import { AudioTabProps } from "./PlayerPanel/AudioTab";
+import { CaptionsTabProps } from "./PlayerPanel/CaptionsTab";
+import { InfoTabProps } from "./PlayerPanel/InfoTab";
+import PlayerButton from "./PlayerPanel/PlayerButton";
+import PlayerSettingsPanel, {
+  PLAYER_PANEL_TABS,
+} from "./PlayerPanel/PlayerSettingsPanel";
+import { QualityTabProps } from "./PlayerPanel/QualityTab";
+import SeekBar, { type PlayerState, type SeekBarRef } from "./SeekBar";
+import SubtitlePlayer from "./SubtitlePlayer";
+
+import {
   SubtitleStyle,
   SUBTITLE_STYLES,
   SubtitleBackgroundOption,
   SUBTITLE_BACKGROUND_OPTIONS,
-} from "./CaptionControls";
-import EpisodeCarousel from "./EpisodeCarousel";
-import QualityControls from "./QualityControls";
-import SeekBar, { type PlayerState, type SeekBarRef } from "./SeekBar";
-import SubtitlePlayer from "./SubtitlePlayer";
-
+} from "@/src/constants/subtitleStyles";
 import { useRemoteActivity } from "@/src/context/RemoteActivityContext";
 import { TVDeviceEpisode } from "@/src/data/types/content.types";
 import {
@@ -46,8 +45,12 @@ import {
 } from "@/src/hooks/useAudioTracks";
 import { useDimensions } from "@/src/hooks/useDimensions";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
-import { pickDefaultCaptionLabel } from "@/src/utils/autoCaptions";
-import { TV_INFO_GAP, tvCaptionPlacement } from "@/src/utils/captionPlacement";
+import {
+  captionButtonLabel,
+  pickDefaultCaptionLabel,
+} from "@/src/utils/autoCaptions";
+import { tvCaptionPlacement } from "@/src/utils/captionPlacement";
+import { PLAYER_PANEL_INSET, PlayerPanelTab } from "@/src/utils/playerPanel";
 import { QualityTierId, QualityTierOption } from "@/src/utils/qualityTiers";
 import { describeStreamTier } from "@/src/utils/streamUrls";
 
@@ -75,16 +78,10 @@ interface StandaloneVideoControlsProps {
     backdrop?: string;
     backdropBlurhash?: string;
   };
-  customButtons?: React.ReactNode;
   overlayMode?: boolean;
-  onExitWatchMode?: () => void;
+  // Leaves the player for the title's page ("More details" in the panel).
   onInfoPress?: () => void;
-  onPlayPrev?: () => void;
-  onPlayNext?: () => void;
-  showPrevNext?: boolean;
   showCaptionControls?: boolean;
-  onToggleCaptions?: () => void;
-  captionsEnabled?: boolean;
   // HLS/DASH gate computed by the watch page from the source URL. The other
   // half of the visibility rule (>= 2 languages or formats) is player-derived
   // and lives here.
@@ -110,21 +107,19 @@ interface StandaloneVideoControlsProps {
   qualityBadge?: string | null;
 }
 
-// Self-contained video controls that get time data directly from player
+// Self-contained video controls that get time data directly from player.
+//
+// Three states: watching (nothing drawn but the caption), controls (title
+// row, seek bar, one row of buttons, the episode strip) and panel (the
+// settings panel alone, the controls away). The buttons open the panel on
+// their tab; see PlayerSettingsPanel for how the remote moves through it.
 const StandaloneVideoControls = memo(
   ({
     player,
     videoInfo,
-    customButtons,
     overlayMode = false,
-    onExitWatchMode,
     onInfoPress,
-    onPlayPrev,
-    onPlayNext,
-    showPrevNext = true,
     showCaptionControls = false,
-    // onToggleCaptions,
-    // captionsEnabled = false,
     showAudioControls = false,
     videoURL = null,
     episodes,
@@ -311,19 +306,34 @@ const StandaloneVideoControls = memo(
       videoURL,
     );
 
-    // Trap DOWN in the caption/audio row only when there's no episode
-    // carousel below to navigate to.
-    const trapCaptionAudioFocusDown = !(
-      videoInfo?.type === "tv" &&
-      !!episodes &&
-      episodes.length > 0
-    );
-
     // Player state detection for unified state management
     const [playerState, setPlayerState] = useState<PlayerState>("normal");
 
-    // Restart-from-beginning confirmation modal visibility
-    const [showRestartConfirm, setShowRestartConfirm] = useState(false);
+    // The settings panel: the tab it is open on, or null while it is closed.
+    const [panelTab, setPanelTab] = useState<PlayerPanelTab | null>(null);
+    const panelOpen = panelTab !== null;
+    const panelOpenRef = useRef(panelOpen);
+    panelOpenRef.current = panelOpen;
+    const openPanel = useCallback(
+      (tab: PlayerPanelTab) => {
+        setPanelTab(tab);
+        resetActivityTimer();
+      },
+      [resetActivityTimer],
+    );
+    // Closing brings the controls back, with the focus still on the button
+    // that opened the panel: it never left it in this window.
+    const closePanel = useCallback(() => {
+      setPanelTab(null);
+      resetActivityTimer();
+    }, [resetActivityTimer]);
+    // The panel is a window of its own and would stay over whatever screen
+    // covers the player (the screensaver), so it closes when one does.
+    useFocusEffect(
+      useCallback(() => {
+        return () => setPanelTab(null);
+      }, []),
+    );
 
     // Determine current player state based on various conditions
     useEffect(() => {
@@ -368,63 +378,9 @@ const StandaloneVideoControls = memo(
     // Create animated value for opacity
     const fadeAnim = useRef(new Animated.Value(1)).current;
 
-    // 0 = collapsed (logo at default position), 1 = carousel expanded
-    // (logo moved to top center, out of the way of the episode title/desc
-    // that gets pushed up by the growing carousel). Reanimated shared value
-    // so this runs on the same UI-thread runtime as the carousel's own
-    // animations — mixing react-native's legacy Animated with Reanimated for
-    // simultaneous animations was the source of the visible jitter.
-    const carouselExpandedAnim = useSharedValue(0);
-    // Tracks the last target we actually committed to `withTiming`. Used to
-    // dedup repeated calls with the same target.
-    const logoAnimTargetRef = useRef(0);
-    // Debounce handle so rapid expand/contract toggles don't bounce the logo:
-    // we only commit a withTiming once the carousel has held a state for the
-    // settle window below.
-    const logoAnimDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(
-      null,
-    );
-    // Whether the episode list is open, as the carousel last reported it:
-    // true from the frame it takes its full height to the frame it gives it
-    // back. Not debounced like the logo: the layout changes with it.
-    const [carouselExpanded, setCarouselExpanded] = useState(false);
-    const handleCarouselExpandedChange = useCallback(
-      (expanded: boolean) => {
-        setCarouselExpanded(expanded);
-        const nextTarget = expanded ? 1 : 0;
-        if (logoAnimTargetRef.current === nextTarget) {
-          // Target hasn't changed from the last committed value — drop any
-          // pending debounce (it would have committed the same target anyway)
-          // and bail.
-          if (logoAnimDebounceRef.current) {
-            clearTimeout(logoAnimDebounceRef.current);
-            logoAnimDebounceRef.current = null;
-          }
-          return;
-        }
-        if (logoAnimDebounceRef.current) {
-          clearTimeout(logoAnimDebounceRef.current);
-        }
-        logoAnimDebounceRef.current = setTimeout(() => {
-          logoAnimDebounceRef.current = null;
-          logoAnimTargetRef.current = nextTarget;
-          carouselExpandedAnim.value = withTiming(nextTarget, {
-            duration: 300,
-          });
-        }, 150);
-      },
-      [carouselExpandedAnim],
-    );
-    useEffect(() => {
-      return () => {
-        if (logoAnimDebounceRef.current) {
-          clearTimeout(logoAnimDebounceRef.current);
-          logoAnimDebounceRef.current = null;
-        }
-      };
-    }, []);
-    // The controls show while the remote is in use or the video is paused.
-    const controlsVisible = isRemoteActive || !isPlaying;
+    // The controls show while the remote is in use or the video is paused,
+    // and make way for the settings panel while it is open.
+    const controlsVisible = !panelOpen && (isRemoteActive || !isPlaying);
     // They fade out over CONTROLS_FADE_MS. Captions keep clear of them until
     // they are gone, and move back only then.
     const [controlsLingering, setControlsLingering] = useState(false);
@@ -440,21 +396,17 @@ const StandaloneVideoControls = memo(
       return () => clearTimeout(timer);
     }, [controlsVisible]);
 
-    // A carousel that goes away while open never reports that it closed.
     const hasEpisodeCarousel =
       duration > 0 &&
       videoInfo?.type === "tv" &&
       !!episodes &&
       episodes.length > 0;
-    useEffect(() => {
-      if (!hasEpisodeCarousel) setCarouselExpanded(false);
-    }, [hasEpisodeCarousel]);
 
     // Where the controls are, for the captions to keep clear of them. All
     // three are in dp from the top of the picture, which the overlay fills.
     const [pictureHeight, setPictureHeight] = useState(0);
     const [topBarBottom, setTopBarBottom] = useState(0);
-    const [infoBlockBottom, setInfoBlockBottom] = useState(0);
+    const [seekBarTop, setSeekBarTop] = useState(0);
     const handlePictureLayout = useCallback((event: LayoutChangeEvent) => {
       setPictureHeight(Math.round(event.nativeEvent.layout.height));
     }, []);
@@ -462,70 +414,36 @@ const StandaloneVideoControls = memo(
       const { y, height } = event.nativeEvent.layout;
       setTopBarBottom(Math.round(y + height));
     }, []);
-    // Measured only with the episode list closed. No caption is drawn while
-    // it is open, and the last closed measurement is then already right on
-    // the frame the list closes: taking the open one would draw that frame's
-    // caption where the seek bar was, 170 dp too high.
-    const carouselExpandedRef = useRef(carouselExpanded);
-    carouselExpandedRef.current = carouselExpanded;
-    const handleInfoBlockLayout = useCallback((event: LayoutChangeEvent) => {
-      if (carouselExpandedRef.current) return;
-      const { y, height } = event.nativeEvent.layout;
-      setInfoBlockBottom(Math.round(y + height));
+    // The seek bar moves up when the episode list opens under it, and this
+    // follows it.
+    const handleSeekSectionLayout = useCallback((event: LayoutChangeEvent) => {
+      setSeekBarTop(Math.round(event.nativeEvent.layout.y));
     }, []);
 
-    // Captions are drawn above the seek bar while the controls show, and a
-    // viewer with captions on gets the room for them (see captionPlacement).
+    // Captions are drawn above the seek bar while the controls show, and
+    // beside the settings panel while it is open (see captionPlacement).
     // Only as the full-screen overlay: the measurements are the picture's.
-    const captionPlacement = useMemo(
+    const captionInset = useMemo(
       () =>
-        tvCaptionPlacement({
-          captionsOn:
-            overlayMode && typeof selectedCaptionLanguage === "string",
-          controlsOnScreen:
-            overlayMode && (controlsVisible || controlsLingering),
-          episodesExpanded: carouselExpanded,
-          pictureHeight,
-          topBarBottom,
-          infoBlockBottom,
-        }),
+        overlayMode
+          ? tvCaptionPlacement({
+              controlsOnScreen: controlsVisible || controlsLingering,
+              panelInset: panelOpen ? PLAYER_PANEL_INSET : 0,
+              pictureHeight,
+              topBarBottom,
+              seekBarTop,
+            })
+          : null,
       [
         overlayMode,
-        selectedCaptionLanguage,
         controlsVisible,
         controlsLingering,
-        carouselExpanded,
+        panelOpen,
         pictureHeight,
         topBarBottom,
-        infoBlockBottom,
+        seekBarTop,
       ],
     );
-    const logoLift = captionPlacement.logoLift;
-
-    const animatedLogoStyle = useAnimatedStyle(() => {
-      return {
-        transform: [
-          {
-            translateX: interpolate(
-              carouselExpandedAnim.value,
-              [0, 1],
-              // From left: 5% to centered: 50% - half-of-logo-width.
-              // 100 = half of the logoContainer's 200px width.
-              [0, window.width * 0.45 - 100],
-            ),
-          },
-          {
-            translateY: interpolate(
-              carouselExpandedAnim.value,
-              [0, 1],
-              // From top: 27% to top: 5%, in pixels. With captions on it
-              // starts higher, above the title that made room for them.
-              [-logoLift, -window.height * 0.22],
-            ),
-          },
-        ],
-      };
-    });
 
     // Create animated values for loading dots
     const dotAnim1 = useRef(new Animated.Value(0.4)).current;
@@ -537,7 +455,7 @@ const StandaloneVideoControls = memo(
     //
     // The overlay fades to opacity 0 but stays MOUNTED and FOCUSABLE — there is
     // no pointerEvents gating — so without this, focus is left wherever the
-    // user last moved it (captions, the episode carousel, Back) sitting on an
+    // user last moved it (a button, the episode carousel) sitting on an
     // invisible control. The next keypress then acts on that hidden target
     // instead of revealing a predictable overlay.
     const prevShouldShowRef = useRef(true);
@@ -558,11 +476,15 @@ const StandaloneVideoControls = memo(
       // without the UI becoming visible first. Hidden therefore implies the
       // SeekBar is focused, and its onPress is wired to handleTogglePlay.
       //
+      // Not while the settings panel is open: the controls are hidden for
+      // it, the remote is in the panel's own window, and the button that
+      // opened it must still have the focus when the panel closes.
+      //
       // Deferred a frame, like the other imperative focus calls here: the
       // SeekBar's ref can be momentarily null while it re-renders (playerState
       // changes during episode switching remount its subtree), and a
       // synchronous call would silently no-op and break the invariant.
-      if (prevShouldShowRef.current && !shouldShow) {
+      if (prevShouldShowRef.current && !shouldShow && !panelOpenRef.current) {
         const raf = requestAnimationFrame(() => {
           seekBarRef.current?.focus();
         });
@@ -639,24 +561,13 @@ const StandaloneVideoControls = memo(
     // the page remounted several times during load (re-running the effect each
     // time); with the load now stabilized, statusChange may fire only once
     // before duration is populated, which would leave `duration` at 0 and
-    // hide CaptionControls + EpisodeCarousel (both gated on duration > 0)
+    // hide the button row + EpisodeCarousel (both gated on duration > 0)
     // and break down-navigation from the seek bar.
     useEffect(() => {
       if (player && player.duration && player.duration !== duration) {
         setDuration(player.duration);
       }
     }, [player, status, currentTime, duration]);
-
-    // Wrapper function to reset activity timer when buttons are pressed
-    const handleButtonPress = useCallback(
-      (callback: () => void) => {
-        return () => {
-          resetActivityTimer();
-          callback();
-        };
-      },
-      [resetActivityTimer],
-    );
 
     // Player control functions
     const handleTogglePlay = useCallback(() => {
@@ -720,8 +631,8 @@ const StandaloneVideoControls = memo(
       return () => unregisterSeekHandler();
     }, [handleSeekBy, registerSeekHandler, unregisterSeekHandler]);
 
-    // Restart the current media from the beginning and resume playback. Invoked
-    // after the user confirms in the restart confirmation modal.
+    // Restart the current media from the beginning and resume playback. Asked
+    // for twice in the panel's Info tab before it gets here.
     const handleRestart = useCallback(() => {
       if (!player) return;
       try {
@@ -730,14 +641,21 @@ const StandaloneVideoControls = memo(
       } catch (error) {
         console.warn("🎬 StandaloneVideoControls: Error restarting:", error);
       }
-      setShowRestartConfirm(false);
-      // Return focus to the SeekBar once the modal has dismissed. Deferring past
-      // the dismiss avoids the native TV focus engine restoring focus to the
-      // (now-unmounted) confirm button after the modal's slide-out animation.
+      setPanelTab(null);
+      resetActivityTimer();
+      // The viewer is watching again, from the start: back to the SeekBar,
+      // where SELECT pauses. Deferred past the panel's dismissal, so the
+      // focus the platform restores to this window does not undo it.
       requestAnimationFrame(() => {
         seekBarRef.current?.focus();
       });
-    }, [player]);
+    }, [player, resetActivityTimer]);
+
+    const handleMoreDetails = useCallback(() => {
+      setPanelTab(null);
+      resetActivityTimer();
+      onInfoPress?.();
+    }, [onInfoPress, resetActivityTimer]);
 
     // Initialize caption language from persisted preferences
     useEffect(() => {
@@ -765,6 +683,127 @@ const StandaloneVideoControls = memo(
       preferredLanguage,
     ]);
 
+    // What each tab of the settings panel shows. A tab with nothing to show
+    // has no button either. Built once per change, not on every tick of the
+    // clock, so an open panel is not redrawn each second.
+    const captionTracks = videoInfo?.captionURLs;
+    const captionsPanel = useMemo<CaptionsTabProps | null>(
+      () =>
+        showCaptionControls &&
+        captionTracks &&
+        Object.keys(captionTracks).length > 0
+          ? {
+              captionURLs: captionTracks,
+              selectedCaptionLanguage,
+              onCaptionLanguageChange: setSelectedCaptionLanguage,
+              selectedSubtitleStyle,
+              onSubtitleStyleChange: setSelectedSubtitleStyle,
+              selectedSubtitleBackground,
+              onSubtitleBackgroundChange: setSelectedSubtitleBackground,
+              selectedSubtitleOpacity: subtitleOpacity,
+              onSubtitleOpacityChange: setSubtitleOpacity,
+            }
+          : null,
+      [
+        showCaptionControls,
+        captionTracks,
+        selectedCaptionLanguage,
+        setSelectedCaptionLanguage,
+        selectedSubtitleStyle,
+        selectedSubtitleBackground,
+        subtitleOpacity,
+        setSubtitleOpacity,
+      ],
+    );
+    const audioPanel = useMemo<AudioTabProps | null>(
+      () =>
+        audioButtonVisible
+          ? {
+              audioTracks: availableAudioTracks,
+              selectedAudioTrack,
+              onAudioTrackChange: selectAudioTrack,
+              formatOptions,
+              selectedFormatGroupId,
+              isAutoFormat: isAutomaticSelection,
+              canSelectAuto: supportsAutomaticSelection,
+              onSelectAuto: selectAutomatic,
+            }
+          : null,
+      [
+        audioButtonVisible,
+        availableAudioTracks,
+        selectedAudioTrack,
+        selectAudioTrack,
+        formatOptions,
+        selectedFormatGroupId,
+        isAutomaticSelection,
+        supportsAutomaticSelection,
+        selectAutomatic,
+      ],
+    );
+    const qualityPanel = useMemo<QualityTabProps | null>(
+      () =>
+        qualityButtonVisible && qualityTiers && onSelectQualityTier
+          ? {
+              tiers: qualityTiers,
+              activeTier: activeQualityTier,
+              onSelectTier: onSelectQualityTier,
+              isSwitching: isQualitySwitching,
+              hasDescended: hasQualityDescended,
+              nowPlaying: qualityBadge,
+            }
+          : null,
+      [
+        qualityButtonVisible,
+        qualityTiers,
+        activeQualityTier,
+        onSelectQualityTier,
+        isQualitySwitching,
+        hasQualityDescended,
+        qualityBadge,
+      ],
+    );
+    const isEpisode = videoInfo?.type === "tv";
+    const infoHeading = isEpisode
+      ? videoInfo?.showTitle || videoInfo?.title
+      : videoInfo?.title;
+    const infoSubheading =
+      isEpisode && videoInfo?.showTitle ? videoInfo.title : null;
+    const infoDescription = videoInfo?.description;
+    const hasInfo = !!videoInfo;
+    const infoPanel = useMemo<InfoTabProps | null>(
+      () =>
+        hasInfo
+          ? {
+              heading: infoHeading,
+              subheading: infoSubheading,
+              description: infoDescription,
+              onMoreDetails: onInfoPress ? handleMoreDetails : undefined,
+              onRestart: handleRestart,
+            }
+          : null,
+      [
+        hasInfo,
+        infoHeading,
+        infoSubheading,
+        infoDescription,
+        onInfoPress,
+        handleMoreDetails,
+        handleRestart,
+      ],
+    );
+
+    // The buttons name the setting in effect.
+    const captionLabel = captionButtonLabel(
+      selectedCaptionLanguage,
+      selectedCaptionLanguage
+        ? captionTracks?.[selectedCaptionLanguage]
+        : undefined,
+    );
+    const qualityLabel =
+      qualityTiers?.find((tier) => tier.id === activeQualityTier)?.label ??
+      PLAYER_PANEL_TABS.quality.label;
+
     const controlsContainerStyle = overlayMode
       ? [styles.controls, styles.overlayControls]
       : styles.controls;
@@ -778,8 +817,7 @@ const StandaloneVideoControls = memo(
           selectedSubtitleStyle={selectedSubtitleStyle}
           selectedSubtitleBackground={selectedSubtitleBackground}
           selectedSubtitleOpacity={subtitleOpacity}
-          controlsInset={captionPlacement.inset}
-          hidden={captionPlacement.hidden}
+          controlsInset={captionInset}
         />
         <Animated.View
           style={[
@@ -790,36 +828,6 @@ const StandaloneVideoControls = memo(
             },
           ]}
         >
-          {/* Logo slides from its default position (top: 27%, left: 5%) to
-              top-center when the episode carousel expands.
-
-              Lifted OUT of the flex flow (specifically out of `middleSection`
-              which has `flex: 1` and shrinks ~170px when the carousel
-              expands). Anchored here, the logo's positioning ancestor is the
-              full-screen overlay container, so `top: 27%` is a stable 27% of
-              the screen and doesn't move when the carousel's height swap
-              fires.
-
-              `renderToHardwareTextureAndroid` and `shouldRasterizeIOS` tell
-              the OS to rasterize the moving subtree (image + container clip)
-              into one GPU texture, then translate that texture instead of
-              re-running the clip + image sampler every frame. */}
-          <Reanimated.View
-            style={[styles.logoContainer, animatedLogoStyle]}
-            renderToHardwareTextureAndroid
-            shouldRasterizeIOS
-          >
-            {overlayMode && videoInfo?.logo ? (
-              <Image
-                source={{ uri: videoInfo.logo }}
-                style={styles.logo}
-                priority={"high"}
-              />
-            ) : videoInfo?.showTitle ? (
-              <Text style={styles.videoTitle}>{videoInfo.showTitle}</Text>
-            ) : null}
-          </Reanimated.View>
-
           {/* Main Focus Guide for all controls. `destinations` directs initial
               focus to the SeekBar without the dynamic `hasTVPreferredFocus`
               toggle anti-pattern. */}
@@ -828,188 +836,45 @@ const StandaloneVideoControls = memo(
             destinations={focusDestinations}
             style={styles.mainControlsContainer}
           >
-            {/* 1. Top Section */}
-            <View style={styles.topSection} onLayout={handleTopBarLayout}>
-              <View style={styles.topLeftSection}>
-                {customButtons}
-                {onExitWatchMode && (
-                  <Pressable
-                    style={({ focused, pressed }) => [
-                      styles.controlButton,
-                      focused && styles.controlButtonFocused,
-                      pressed && styles.controlButtonPressed,
-                    ]}
-                    onPress={onExitWatchMode}
-                    focusable={true}
-                  >
-                    <Text style={styles.controlButtonText}>← Back</Text>
-                  </Pressable>
-                )}
-                {onInfoPress && (
-                  <Pressable
-                    style={({ focused, pressed }) => [
-                      styles.controlButton,
-                      styles.infoButton,
-                      focused && styles.controlButtonFocused,
-                      pressed && styles.controlButtonPressed,
-                    ]}
-                    onPress={handleButtonPress(onInfoPress)}
-                    focusable={true}
-                  >
-                    <Ionicons
-                      name="information-circle-outline"
-                      size={24}
-                      color="rgba(255, 255, 255, 0.69)"
-                    />
-                  </Pressable>
-                )}
-                <Pressable
-                  style={({ focused, pressed }) => [
-                    styles.controlButton,
-                    styles.infoButton,
-                    focused && styles.controlButtonFocused,
-                    pressed && styles.controlButtonPressed,
-                  ]}
-                  onPress={handleButtonPress(() => setShowRestartConfirm(true))}
-                  focusable={true}
-                >
-                  <Ionicons
-                    name="play-skip-back"
-                    size={24}
-                    color="rgba(255, 255, 255, 0.69)"
+            {/* 1. Title row: what is playing, and how it is being delivered.
+                Nothing here takes the focus. The remote's Back button leaves
+                the player; the rest is in the panel's Info tab. */}
+            <View style={styles.topBar} onLayout={handleTopBarLayout}>
+              <View style={styles.titleGroup}>
+                {overlayMode && videoInfo?.logo ? (
+                  <Image
+                    source={{ uri: videoInfo.logo }}
+                    style={styles.logo}
+                    contentFit="contain"
+                    contentPosition="left"
+                    priority={"high"}
                   />
-                </Pressable>
-              </View>
-              <View style={styles.topRightSection}>
-                {/* Delivery-tier badge from direct.json — the §5 "re-light
-                    the Dolby Vision badge" surface. Facts only, not a
-                    control; never derived from client probing. */}
-                {qualityBadge ? (
-                  <View style={styles.qualityBadge}>
-                    <Text style={styles.qualityBadgeText}>{qualityBadge}</Text>
-                  </View>
+                ) : infoHeading ? (
+                  <Text style={styles.headingText} numberOfLines={1}>
+                    {infoHeading}
+                  </Text>
+                ) : null}
+                {infoSubheading ? (
+                  <>
+                    <View style={styles.titleDivider} />
+                    <Text style={styles.episodeTitle} numberOfLines={1}>
+                      {infoSubheading}
+                    </Text>
+                  </>
                 ) : null}
               </View>
-            </View>
-
-            {/* 2. Middle Section - Primary Controls */}
-            <View style={styles.middleSection}>
-              {/* <TVFocusGuideView autoFocus>
-            <View style={styles.primaryControls}>
-              <Pressable 
-                style={({ focused, pressed }) => [
-                  styles.controlButton,
-                  styles.skipButton,
-                  focused && styles.controlButtonFocused,
-                  pressed && styles.controlButtonPressed,
-                ]}
-                onPress={handleButtonPress(handleSkipBackward)}
-                isTVSelectable
-              >
-                <Ionicons
-                  name="reload-outline"
-                  size={30}
-                  style={[styles.controlButtonText, { transform: [{ scaleX: -1 }] }]}
-                />
-                <Text style={styles.skipButtonLabel}>15</Text>
-              </Pressable>
-              
-              <Pressable 
-                style={({ focused, pressed }) => [
-                  styles.controlButton,
-                  styles.playPauseButton,
-                  focused && styles.controlButtonFocused,
-                  pressed && styles.controlButtonPressed,
-                ]}
-                onPress={handleButtonPress(handleTogglePlay)} 
-                isTVSelectable
-                hasTVPreferredFocus={true}
-              >
-                {isPlaying ? 
-                  <Ionicons name="pause" size={50} color="#fff" /> : 
-                  <Ionicons name="play" size={50} color="#fff" />
-                }
-              </Pressable>
-              
-              <Pressable 
-                style={({ focused, pressed }) => [
-                  styles.controlButton,
-                  styles.skipButton,
-                  focused && styles.controlButtonFocused,
-                  pressed && styles.controlButtonPressed,
-                ]}
-                onPress={handleButtonPress(handleSkipForward)}
-                isTVSelectable
-              >
-                <Ionicons
-                  name="reload-outline"
-                  size={30}
-                  style={[styles.controlButtonText, { transform: [{ translateX: 2 }] }]}
-                />
-                <Text style={styles.skipButtonLabel}>15</Text>
-              </Pressable>
-            </View>
-          </TVFocusGuideView> */}
-            </View>
-
-            {/* 3. Bottom Info Section. Its bottom edge is where the seek bar
-                (or the "Switching episode" line) begins: captions are drawn
-                above it, in its padding, which is taller with captions on. */}
-            <View
-              style={[
-                styles.bottomSection,
-                { paddingBottom: captionPlacement.infoGap },
-              ]}
-              onLayout={handleInfoBlockLayout}
-            >
-              {overlayMode && videoInfo && (
-                <View style={styles.videoInfoSection}>
-                  {videoInfo.type === "tv" ||
-                  (videoInfo.type === "movie" && !videoInfo.logo) ? (
-                    <Text style={styles.videoTitle}>{videoInfo.title}</Text>
-                  ) : null}
-                  {videoInfo.description && (
-                    <Text style={styles.videoDescription}>
-                      {videoInfo.description}
-                    </Text>
-                  )}
+              {/* Delivery-tier badge from direct.json — the §5 "re-light
+                  the Dolby Vision badge" surface. Facts only, not a
+                  control; never derived from client probing. */}
+              {qualityBadge ? (
+                <View style={styles.qualityBadge}>
+                  <Text style={styles.qualityBadgeText}>{qualityBadge}</Text>
                 </View>
-              )}
-
-              <View style={styles.navigationSection}>
-                {showPrevNext && (
-                  <>
-                    {onPlayPrev && (
-                      <Pressable
-                        style={({ focused, pressed }) => [
-                          styles.controlButton,
-                          focused && styles.controlButtonFocused,
-                          pressed && styles.controlButtonPressed,
-                        ]}
-                        onPress={handleButtonPress(onPlayPrev)}
-                        focusable={true}
-                      >
-                        <Text style={styles.controlButtonText}>Previous</Text>
-                      </Pressable>
-                    )}
-
-                    {onPlayNext && (
-                      <Pressable
-                        style={({ focused, pressed }) => [
-                          styles.controlButton,
-                          focused && styles.controlButtonFocused,
-                          pressed && styles.controlButtonPressed,
-                        ]}
-                        onPress={handleButtonPress(onPlayNext)}
-                        focusable={true}
-                      >
-                        <Text style={styles.controlButtonText}>Next</Text>
-                      </Pressable>
-                    )}
-                  </>
-                )}
-              </View>
+              ) : null}
             </View>
+
+            {/* 2. The picture, left clear. */}
+            <View style={styles.middleSection} />
 
             {/* Episode Switching Indicator */}
             {isEpisodeSwitching && (
@@ -1033,8 +898,12 @@ const StandaloneVideoControls = memo(
               </View>
             )}
 
-            {/* 4. Seek Bar Section - Always show, even during loading */}
-            <View style={styles.seekBarSection}>
+            {/* 3. Seek Bar Section - Always show, even during loading. Its
+                top edge is what a caption is drawn above. */}
+            <View
+              style={styles.seekBarSection}
+              onLayout={handleSeekSectionLayout}
+            >
               <SeekBar
                 ref={seekBarRefCallback}
                 currentTime={currentTime}
@@ -1060,111 +929,80 @@ const StandaloneVideoControls = memo(
                 }
               />
 
-              {/* Caption + audio controls row - only show when duration is
-                  available. The outer View is a zero-height in-flow anchor
-                  (its only child is absolutely positioned), so the row keeps
-                  floating at the same spot between the seek bar and the
-                  episode carousel that the caption row occupied before. */}
-              {duration > 0 &&
-                (showCaptionControls ||
-                  audioButtonVisible ||
-                  qualityButtonVisible) && (
-                  <View>
-                    {/* Full-width focus guide so DOWN from the (full-width)
-                        seek bar reliably lands in this row of narrow centered
-                        buttons instead of spatially skipping to the episode
-                        carousel below. */}
-                    <TVFocusGuideView
-                      autoFocus
-                      style={styles.bottomControlsRow}
-                    >
-                      {showCaptionControls && (
-                        <CaptionControls
-                          captionURLs={videoInfo?.captionURLs}
-                          selectedCaptionLanguage={selectedCaptionLanguage}
-                          onCaptionLanguageChange={setSelectedCaptionLanguage}
-                          selectedSubtitleStyle={selectedSubtitleStyle}
-                          onSubtitleStyleChange={setSelectedSubtitleStyle}
-                          selectedSubtitleBackground={
-                            selectedSubtitleBackground
-                          }
-                          onSubtitleBackgroundChange={
-                            setSelectedSubtitleBackground
-                          }
-                          selectedSubtitleOpacity={subtitleOpacity}
-                          onSubtitleOpacityChange={setSubtitleOpacity}
-                          onActivityReset={resetActivityTimer}
-                          // Trap DOWN only when there's no carousel below to
-                          // navigate to.
-                          trapFocusDown={trapCaptionAudioFocusDown}
-                          // Let focus flow right into the next button when
-                          // one is present.
-                          trapFocusRight={
-                            !audioButtonVisible && !qualityButtonVisible
-                          }
-                        />
-                      )}
-                      {audioButtonVisible && (
-                        <AudioControls
-                          audioTracks={availableAudioTracks}
-                          selectedAudioTrack={selectedAudioTrack}
-                          onAudioTrackChange={selectAudioTrack}
-                          formatOptions={formatOptions}
-                          selectedFormatGroupId={selectedFormatGroupId}
-                          isAutoFormat={isAutomaticSelection}
-                          canSelectAuto={supportsAutomaticSelection}
-                          onSelectAuto={selectAutomatic}
-                          onActivityReset={resetActivityTimer}
-                          trapFocusDown={trapCaptionAudioFocusDown}
-                          trapFocusLeft={!showCaptionControls}
-                          trapFocusRight={!qualityButtonVisible}
-                        />
-                      )}
-                      {qualityButtonVisible &&
-                        qualityTiers &&
-                        onSelectQualityTier && (
-                          <QualityControls
-                            tiers={qualityTiers}
-                            activeTier={activeQualityTier}
-                            onSelectTier={onSelectQualityTier}
-                            isSwitching={isQualitySwitching}
-                            hasDescended={hasQualityDescended}
-                            onActivityReset={resetActivityTimer}
-                            trapFocusDown={trapCaptionAudioFocusDown}
-                            trapFocusLeft={
-                              !showCaptionControls && !audioButtonVisible
-                            }
-                          />
-                        )}
-                    </TVFocusGuideView>
-                  </View>
-                )}
+              {/* 4. One row of buttons, each opening the settings panel on
+                  its tab - only shown when duration is available. The guide
+                  spans the width, so DOWN from the (full-width) seek bar
+                  lands in this row of narrow centered buttons instead of
+                  spatially skipping to the episode carousel below, and
+                  comes back to the button last used. LEFT and RIGHT stop at
+                  its ends; DOWN stops here when no carousel is below. */}
+              {duration > 0 && (
+                <TVFocusGuideView
+                  autoFocus
+                  trapFocusLeft
+                  trapFocusRight
+                  trapFocusDown={!hasEpisodeCarousel}
+                  style={styles.buttonRow}
+                >
+                  {captionsPanel && (
+                    <PlayerButton
+                      icon={PLAYER_PANEL_TABS.captions.icon}
+                      label={captionLabel}
+                      onPress={() => openPanel("captions")}
+                      accessibilityLabel={`Captions: ${captionLabel}`}
+                      testID="player-button-captions"
+                    />
+                  )}
+                  {audioPanel && (
+                    <PlayerButton
+                      icon={PLAYER_PANEL_TABS.audio.icon}
+                      label={PLAYER_PANEL_TABS.audio.label}
+                      onPress={() => openPanel("audio")}
+                      accessibilityLabel="Audio"
+                      testID="player-button-audio"
+                    />
+                  )}
+                  {qualityPanel && (
+                    <PlayerButton
+                      icon={PLAYER_PANEL_TABS.quality.icon}
+                      label={qualityLabel}
+                      onPress={() => openPanel("quality")}
+                      accessibilityLabel={`Quality: ${qualityLabel}`}
+                      testID="player-button-quality"
+                    />
+                  )}
+                  {infoPanel && (
+                    <PlayerButton
+                      icon={PLAYER_PANEL_TABS.info.icon}
+                      onPress={() => openPanel("info")}
+                      accessibilityLabel="Info"
+                      testID="player-button-info"
+                    />
+                  )}
+                </TVFocusGuideView>
+              )}
 
               {/* 5. Episode Carousel Section - only show when duration is available */}
-              {duration > 0 &&
-                videoInfo?.type === "tv" &&
-                episodes &&
-                episodes.length > 0 && (
-                  <View style={styles.episodeCarouselInFlow}>
-                    <EpisodeCarousel
-                      episodes={episodes}
-                      currentEpisodeNumber={currentEpisodeNumber || 1}
-                      onEpisodeSelect={(episode) => {
-                        resetActivityTimer();
-                        if (onEpisodeSelect) {
-                          onEpisodeSelect(episode);
-                          // Transfer focus back to the SeekBar imperatively.
-                          // This replaces the prior 200ms `seekBarShouldFocus`
-                          // toggle, which raced with user navigation.
-                          seekBarRef.current?.focus();
-                        }
-                      }}
-                      onExpandedChange={handleCarouselExpandedChange}
-                      isLoading={isLoadingEpisodes}
-                      disabled={isEpisodeSwitching}
-                    />
-                  </View>
-                )}
+              {hasEpisodeCarousel && episodes && (
+                <View style={styles.episodeCarouselInFlow}>
+                  <EpisodeCarousel
+                    episodes={episodes}
+                    currentEpisodeNumber={currentEpisodeNumber || 1}
+                    onEpisodeSelect={(episode) => {
+                      resetActivityTimer();
+                      if (onEpisodeSelect) {
+                        onEpisodeSelect(episode);
+                        // Transfer focus back to the SeekBar imperatively.
+                        // This replaces the prior 200ms `seekBarShouldFocus`
+                        // toggle, which raced with user navigation.
+                        seekBarRef.current?.focus();
+                      }
+                    }}
+                    isLoading={isLoadingEpisodes}
+                    disabled={isEpisodeSwitching}
+                  />
+                </View>
+              )}
 
               {/* Episode switching error display */}
               {episodeSwitchError && (
@@ -1191,102 +1029,28 @@ const StandaloneVideoControls = memo(
           </TVFocusGuideView>
         </Animated.View>
 
-        {/* Restart-from-beginning confirmation modal */}
-        <Modal
-          visible={showRestartConfirm}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setShowRestartConfirm(false)}
-        >
-          <TVFocusGuideView
-            autoFocus
-            trapFocusUp
-            trapFocusDown
-            trapFocusLeft
-            trapFocusRight
-            style={styles.restartModalOverlay}
-          >
-            <View style={styles.restartModalCard}>
-              <Text style={styles.restartModalTitle}>
-                Restart from beginning?
-              </Text>
-              <Text style={styles.restartModalMessage}>
-                This will start the video over from the beginning.
-              </Text>
-              <View style={styles.restartModalButtons}>
-                <Pressable
-                  style={({ focused, pressed }) => [
-                    styles.restartConfirmButton,
-                    focused && styles.restartButtonFocused,
-                    pressed && styles.controlButtonPressed,
-                  ]}
-                  onPress={handleRestart}
-                  focusable
-                  hasTVPreferredFocus
-                  isTVSelectable
-                >
-                  <Text style={styles.restartButtonText}>Restart</Text>
-                </Pressable>
-                <Pressable
-                  style={({ focused, pressed }) => [
-                    styles.restartCancelButton,
-                    focused && styles.restartButtonFocused,
-                    pressed && styles.controlButtonPressed,
-                  ]}
-                  onPress={() => setShowRestartConfirm(false)}
-                  focusable
-                >
-                  <Text style={styles.restartButtonText}>Cancel</Text>
-                </Pressable>
-              </View>
-            </View>
-          </TVFocusGuideView>
-        </Modal>
+        <PlayerSettingsPanel
+          openTab={panelTab}
+          onClose={closePanel}
+          onActivity={resetActivityTimer}
+          captions={captionsPanel}
+          audio={audioPanel}
+          quality={qualityPanel}
+          info={infoPanel}
+        />
       </View>
     );
   },
 );
 
 const styles = StyleSheet.create({
-  bottomControlsRow: {
+  buttonRow: {
     alignItems: "center",
-    bottom: 20,
     flexDirection: "row",
+    gap: 10,
     justifyContent: "center",
-    left: 0,
-    position: "absolute",
-    right: 0,
-  },
-
-  bottomSection: {
-    alignItems: "center",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingBottom: TV_INFO_GAP,
-    paddingHorizontal: 40,
+    marginBottom: 8,
     width: "100%",
-  },
-  controlButton: {
-    alignItems: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.01)",
-    borderColor: "transparent",
-    borderRadius: 50,
-    borderWidth: 2,
-    minWidth: 60,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-  },
-
-  controlButtonFocused: {
-    backgroundColor: "rgba(255, 255, 255, 0.1)",
-  },
-
-  controlButtonPressed: {
-    backgroundColor: "rgba(255,255,255,0.6)",
-  },
-
-  controlButtonText: {
-    color: "rgba(255, 255, 255, 0.69)",
   },
 
   controls: {
@@ -1305,13 +1069,6 @@ const styles = StyleSheet.create({
   },
 
   episodeCarouselInFlow: {
-    width: "100%",
-  },
-
-  episodeCarouselSection: {
-    bottom: -115,
-    left: 0,
-    position: "absolute",
     width: "100%",
   },
 
@@ -1337,6 +1094,16 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
 
+  episodeTitle: {
+    color: "#FFFFFF",
+    flexShrink: 1,
+    fontSize: 16,
+    fontWeight: "600",
+    textShadowColor: "rgba(0, 0, 0, 0.8)",
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 3,
+  },
+
   errorContainer: {
     alignItems: "center",
     backgroundColor: "rgba(255, 0, 0, 0.1)",
@@ -1359,10 +1126,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  infoButton: {
-    minWidth: 50,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
+  headingText: {
+    color: "#FFFFFF",
+    flexShrink: 1,
+    fontSize: 18,
+    fontWeight: "bold",
+    textShadowColor: "rgba(0, 0, 0, 0.8)",
+    textShadowOffset: { width: 1, height: 1 },
+    textShadowRadius: 3,
   },
 
   loadingDots: {
@@ -1372,20 +1143,8 @@ const styles = StyleSheet.create({
   },
 
   logo: {
-    flex: 1,
-    height: undefined,
-    marginBottom: 80,
-    resizeMode: "contain",
-    width: undefined,
-  },
-
-  logoContainer: {
-    height: 200,
-    left: "5%",
-    overflow: "hidden",
-    position: "absolute",
-    top: "27%",
-    width: 200,
+    height: 48,
+    width: 150,
   },
 
   mainControlsContainer: {
@@ -1394,16 +1153,7 @@ const styles = StyleSheet.create({
   },
 
   middleSection: {
-    alignItems: "center",
     flex: 1,
-    flexDirection: "row",
-    justifyContent: "center",
-  },
-
-  navigationSection: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 20,
   },
 
   overlayControls: {
@@ -1417,23 +1167,12 @@ const styles = StyleSheet.create({
     top: 0,
   },
 
-  playPauseButton: {
-    paddingHorizontal: 24,
-    paddingVertical: 24,
-  },
-
-  primaryControls: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 40,
-    justifyContent: "center",
-  },
-
   qualityBadge: {
     backgroundColor: "rgba(0, 0, 0, 0.55)",
     borderColor: "rgba(255, 255, 255, 0.35)",
     borderRadius: 4,
     borderWidth: 1,
+    marginLeft: 16,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
@@ -1443,78 +1182,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
     letterSpacing: 0.5,
-  },
-
-  restartButtonFocused: {
-    backgroundColor: "rgba(255, 255, 255, 0.3)",
-    borderColor: "#FFFFFF",
-  },
-
-  restartButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-
-  restartCancelButton: {
-    alignItems: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.08)",
-    borderColor: "transparent",
-    borderRadius: 8,
-    borderWidth: 2,
-    minWidth: 130,
-    paddingHorizontal: 24,
-    paddingVertical: 14,
-  },
-
-  restartConfirmButton: {
-    alignItems: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.15)",
-    borderColor: "transparent",
-    borderRadius: 8,
-    borderWidth: 2,
-    minWidth: 130,
-    paddingHorizontal: 24,
-    paddingVertical: 14,
-  },
-
-  restartModalButtons: {
-    flexDirection: "row",
-    gap: 16,
-    justifyContent: "center",
-  },
-
-  restartModalCard: {
-    backgroundColor: "rgba(20, 20, 20, 0.98)",
-    borderColor: "rgba(255, 255, 255, 0.1)",
-    borderRadius: 14,
-    borderWidth: 1,
-    maxWidth: 520,
-    paddingHorizontal: 32,
-    paddingVertical: 28,
-    width: "80%",
-  },
-
-  restartModalMessage: {
-    color: "rgba(255, 255, 255, 0.7)",
-    fontSize: 16,
-    marginBottom: 24,
-    textAlign: "center",
-  },
-
-  restartModalOverlay: {
-    alignItems: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.6)",
-    flex: 1,
-    justifyContent: "center",
-  },
-
-  restartModalTitle: {
-    color: "#FFFFFF",
-    fontSize: 22,
-    fontWeight: "700",
-    marginBottom: 12,
-    textAlign: "center",
   },
 
   retryButton: {
@@ -1540,68 +1207,26 @@ const styles = StyleSheet.create({
     width: "100%",
   },
 
-  skipButton: {
-    paddingHorizontal: 16,
-    paddingVertical: 16,
+  titleDivider: {
+    backgroundColor: "rgba(255, 255, 255, 0.45)",
+    height: 28,
+    marginHorizontal: 14,
+    width: 1,
   },
 
-  skipButtonLabel: {
-    bottom: 25,
-    color: "#fff",
-    fontSize: 8,
-    fontWeight: "600",
-    left: "90%",
-    position: "absolute",
-  },
-
-  topLeftSection: {
+  titleGroup: {
     alignItems: "center",
-    flexDirection: "row",
-    gap: 10,
-  },
-
-  topRightSection: {
-    alignItems: "center",
+    flex: 1,
     flexDirection: "row",
   },
 
-  topSection: {
+  topBar: {
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "space-between",
     paddingHorizontal: 40,
-    paddingTop: 40,
+    paddingTop: 32,
     width: "100%",
-  },
-
-  videoDescription: {
-    color: "#CCCCCC",
-    fontSize: 12,
-    textShadowColor: "rgba(0, 0, 0, 0.8)",
-    textShadowOffset: { width: 1, height: 1 },
-    textShadowRadius: 3,
-  },
-
-  videoInfoSection: {
-    alignSelf: "flex-start",
-    maxWidth: "70%",
-  },
-
-  videoOverview: {
-    color: "#bfbfbf",
-    fontSize: 11,
-    textShadowColor: "rgba(0, 0, 0, 0.8)",
-    textShadowOffset: { width: 1, height: 1 },
-    textShadowRadius: 3,
-  },
-
-  videoTitle: {
-    color: "#FFFFFF",
-    fontSize: 23,
-    fontWeight: "bold",
-    textShadowColor: "rgba(0, 0, 0, 0.8)",
-    textShadowOffset: { width: 1, height: 1 },
-    textShadowRadius: 3,
   },
 });
 

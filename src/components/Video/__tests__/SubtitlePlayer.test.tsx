@@ -21,13 +21,13 @@ import React from "react";
 import { StyleSheet } from "react-native";
 import { ReactTestRenderer, act, create } from "react-test-renderer";
 
-import {
-  SUBTITLE_BACKGROUND_OPTIONS,
-  SUBTITLE_STYLES,
-} from "@/src/components/Video/CaptionControls";
 import SubtitlePlayer, {
   CAPTION_FAILURE_NOTICE_MS,
 } from "@/src/components/Video/SubtitlePlayer";
+import {
+  SUBTITLE_BACKGROUND_OPTIONS,
+  SUBTITLE_STYLES,
+} from "@/src/constants/subtitleStyles";
 import { loadCaptionTrack } from "@/src/data/services/captionService";
 import { useCaptionCue } from "@/src/hooks/useCaptionCue";
 import { useCaptionGenerationStore } from "@/src/stores/captionGenerationStore";
@@ -194,7 +194,7 @@ describe("SubtitlePlayer while a track is generated", () => {
 // The TV player's controls draw their seek bar and buttons where a caption
 // sits. While they show, the caption is drawn clear of them.
 describe("SubtitlePlayer beside the controls", () => {
-  // The Back row ends 92 dp down; the seek bar begins 147 dp up.
+  // The title row ends 92 dp down; the seek bar begins 147 dp up.
   const CONTROLS = { top: 92, bottom: 147 };
   const mockLoad = loadCaptionTrack as jest.Mock;
   const mockCue = useCaptionCue as jest.Mock;
@@ -266,7 +266,7 @@ describe("SubtitlePlayer beside the controls", () => {
     expect(styleOf("subtitle-text").paddingVertical).toBeUndefined();
   });
 
-  it("draws a caption placed at the top below the Back row", async () => {
+  it("draws a caption placed at the top below the title row", async () => {
     cueAt("top");
     await draw({ controlsInset: CONTROLS });
     expect(styleOf("subtitle-container").top).toBe(92);
@@ -312,16 +312,53 @@ describe("SubtitlePlayer beside the controls", () => {
     act(() => useCaptionGenerationStore.setState({ byUrl: {}, retries: {} }));
   });
 
-  it("draws nothing when told there is no place for it, and still loads the track", async () => {
-    mockLoad.mockClear();
-    const url = "https://example.test/hidden.vtt";
-    await draw({
-      hidden: true,
-      captionURLs: {
-        English: { srcLang: "en", url, sourceServerId: "default" },
-      },
+  // The settings panel covers the right of the picture, and the controls
+  // are off the screen while it is open.
+  describe("beside the settings panel", () => {
+    const PANEL = { top: 0, bottom: 0, right: 384 };
+
+    it("keeps clear of the panel, at its usual height", async () => {
+      await draw({ controlsInset: PANEL });
+      expect(styleOf("subtitle-container")).toMatchObject({
+        bottom: 50,
+        right: 384,
+      });
+      // Its usual padding: there are no controls to fit above.
+      expect(styleOf("subtitle-text").paddingVertical).toBeUndefined();
     });
-    expect(styleOf("subtitle-container")).toBeNull();
-    expect(mockLoad).toHaveBeenCalledWith(url, expect.anything());
+
+    it("keeps clear of it wherever the caption is placed", async () => {
+      cueAt("top");
+      await draw({ controlsInset: PANEL });
+      expect(styleOf("subtitle-container")).toMatchObject({
+        top: 50,
+        right: 384,
+      });
+      act(() => renderer.unmount());
+
+      cueAt("middle");
+      await draw({ controlsInset: PANEL });
+      expect(styleOf("subtitle-container")).toMatchObject({
+        top: 0,
+        bottom: 0,
+        right: 384,
+      });
+    });
+
+    it("spans the picture again once the panel has closed", async () => {
+      await draw({ controlsInset: PANEL });
+      await act(async () => {
+        renderer.update(
+          <SubtitlePlayer
+            player={{ currentTime: 1 }}
+            captionURLs={CAPTIONS}
+            selectedCaptionLanguage="English"
+            selectedSubtitleStyle={SUBTITLE_STYLES[1]}
+            controlsInset={null}
+          />,
+        );
+      });
+      expect(styleOf("subtitle-container").right).toBe(0);
+    });
   });
 });
