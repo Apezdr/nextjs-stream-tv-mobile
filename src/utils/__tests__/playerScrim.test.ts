@@ -5,6 +5,7 @@ import {
   PlayerScrimInput,
   SCRIM_GRADIENTS,
   SCRIM_STRENGTH,
+  pausedNoticeText,
   playerControlsVisible,
   playerScrimState,
 } from "../playerScrim";
@@ -154,6 +155,16 @@ describe("playerControlsVisible", () => {
   });
 });
 
+describe("pausedNoticeText", () => {
+  it("names the button that starts the video on each kind of remote", () => {
+    expect(pausedNoticeText(false)).toEqual({
+      title: "Paused",
+      subtitle: "Press OK to continue watching",
+    });
+    expect(pausedNoticeText(true).subtitle).toMatch(/Play\/Pause/);
+  });
+});
+
 describe("the gradients", () => {
   it("each run from clear to their darkest at the edge of the picture", () => {
     for (const name of ["bottom", "episodes", "right"] as const) {
@@ -172,5 +183,30 @@ describe("the gradients", () => {
     expect(
       SCRIM_GRADIENTS.top.extent + SCRIM_GRADIENTS.bottom.extent,
     ).toBeLessThan(1);
+  });
+
+  it("are dark enough behind the controls to be seen", () => {
+    // How black a gradient is at a height of the picture (0 top, 1 bottom).
+    const at = (name: "top" | "bottom", y: number) => {
+      const { extent, stops } = SCRIM_GRADIENTS[name];
+      const offset = name === "top" ? y / extent : 1 - (1 - y) / extent;
+      if (offset < 0 || offset > 1) return 0;
+      const next = stops.findIndex((stop) => stop.offset >= offset);
+      const a = stops[Math.max(next - 1, 0)];
+      const b = stops[next];
+      if (a.offset === b.offset) return b.opacity;
+      return (
+        a.opacity +
+        ((b.opacity - a.opacity) * (offset - a.offset)) / (b.offset - a.offset)
+      );
+    };
+    // On the SHIELD's 540 dp picture: the title row is 57 dp down, the
+    // seek bar 385 and the buttons 462.
+    expect(at("top", 57 / 540)).toBeGreaterThan(0.6);
+    expect(at("bottom", 385 / 540)).toBeGreaterThan(0.4);
+    expect(at("bottom", 462 / 540)).toBeGreaterThan(0.75);
+    // And the middle is left alone.
+    expect(at("top", 0.45)).toBe(0);
+    expect(at("bottom", 0.45)).toBe(0);
   });
 });

@@ -32,13 +32,16 @@ const SCRIM_COLOR = "#000000";
  * A gradient comes in over this long, the top one a little sooner. How long
  * it takes to go is SCRIM_GRADIENT_OUT_MS.
  */
-const GRADIENT_IN_MS = 320;
-const TOP_GRADIENT_IN_MS = 280;
+const GRADIENT_IN_MS = 420;
+const TOP_GRADIENT_IN_MS = 360;
 /** The even dim deepens slowly and lifts at once, at a key press. */
 const DIM_IN_MS = 800;
 const DIM_OUT_MS = 180;
-/** How far in from its edge a gradient starts, as a part of its own size. */
-const BLEED = 0.5;
+/**
+ * How far out from its place a gradient starts, as a part of its own size:
+ * all of it, so it is seen to come in from the edge of the picture.
+ */
+const BLEED = 1;
 
 /** Which way each gradient darkens, as SVG gradient vector ends. */
 const DIRECTION: Record<
@@ -116,7 +119,7 @@ const PlayerScrim = memo(({ mode, dim }: PlayerScrimProps) => {
     }).start();
   }, [dim, dimValue]);
 
-  // Each gradient starts part of the way off its edge of the picture.
+  // Each gradient starts off its edge of the picture.
   const offset = (gradient: ScrimGradient, size: number) =>
     SCRIM_GRADIENTS[gradient].extent * size * BLEED;
   const slide = (value: Animated.Value, from: number) =>

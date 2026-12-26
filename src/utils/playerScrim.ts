@@ -29,9 +29,9 @@ export type PlayerScrimMode =
 /**
  * How long a paused player is left alone before each deeper dim, counted
  * from when the remote stops counting as in use (5 s after the last key):
- * about 10 s, 30 s and 60 s after the last press.
+ * about 6 s, 15 s and 30 s after the last press.
  */
-export const PAUSE_IDLE_STAGE_MS = [5_000, 25_000, 55_000] as const;
+export const PAUSE_IDLE_STAGE_MS = [1_000, 10_000, 25_000] as const;
 /** How much of the picture's light each of those stages takes away. */
 export const PAUSE_IDLE_DIM = [0.4, 0.65, 0.85] as const;
 /** 0 is a pause that is being used, or no pause at all. */
@@ -96,6 +96,23 @@ export function playerScrimState({
 }
 
 /**
+ * What a pause says once it has been left alone until the controls went:
+ * the screen is almost dark by then, and this is all that is on it. The
+ * button named is the one that starts the video from there.
+ */
+export function pausedNoticeText(isTVOS: boolean): {
+  title: string;
+  subtitle: string;
+} {
+  return {
+    title: "Paused",
+    subtitle: isTVOS
+      ? "Press Play/Pause to continue watching"
+      : "Press OK to continue watching",
+  };
+}
+
+/**
  * After a resume the controls go this soon, not after the remote's usual
  * wait: the viewer pressed play to watch. Another key press keeps them.
  */
@@ -144,25 +161,33 @@ export interface ScrimStop {
  * edge of the picture (1), except `top`, which runs down from the top edge.
  */
 export const SCRIM_GRADIENTS = {
-  /** The top 30% of the picture: behind the title row. */
+  /**
+   * The top 36% of the picture: behind the title row, where it takes about
+   * two thirds of the picture's light.
+   */
   top: {
-    extent: 0.3,
+    extent: 0.36,
     stops: [
-      { offset: 0, opacity: 0.7 },
-      { offset: 0.27, opacity: 0.5 },
-      { offset: 0.6, opacity: 0.2 },
+      { offset: 0, opacity: 0.92 },
+      { offset: 0.22, opacity: 0.76 },
+      { offset: 0.5, opacity: 0.45 },
+      { offset: 0.78, opacity: 0.15 },
       { offset: 1, opacity: 0 },
     ],
   },
-  /** The bottom 40%: behind the captions, the seek bar and the buttons. */
+  /**
+   * The bottom half: behind the captions (barely), the seek bar (about
+   * half the light) and the buttons (most of it), black at the edge.
+   */
   bottom: {
-    extent: 0.4,
+    extent: 0.5,
     stops: [
       { offset: 0, opacity: 0 },
-      { offset: 0.25, opacity: 0.15 },
-      { offset: 0.5, opacity: 0.45 },
-      { offset: 0.75, opacity: 0.75 },
-      { offset: 1, opacity: 0.95 },
+      { offset: 0.2, opacity: 0.14 },
+      { offset: 0.42, opacity: 0.45 },
+      { offset: 0.64, opacity: 0.75 },
+      { offset: 0.84, opacity: 0.92 },
+      { offset: 1, opacity: 1 },
     ],
   },
   /** The bottom 65%: the controls stand higher over the open episodes. */
@@ -205,9 +230,10 @@ export const SCRIM_STRENGTH: Record<
 > = {
   hidden: { top: 0, bottom: 0, episodes: 0, right: 0 },
   controls: { top: 1, bottom: 1, episodes: 0, right: 0 },
-  // A top of 40% in place of 70%.
+  // A lighter top, about half its black at the edge: the tall gradient
+  // below already darkens most of the picture.
   episodes: { top: 0.57, bottom: 0, episodes: 1, right: 0 },
-  // A bottom of 20% in place of 95%: the captions are still down there.
+  // A fifth of the bottom gradient: the captions are still down there.
   settings: { top: 0, bottom: 0.21, episodes: 0, right: 1 },
   // The top gradient as the controls have it: the title is read against it,
   // and it does not move as the rest goes.

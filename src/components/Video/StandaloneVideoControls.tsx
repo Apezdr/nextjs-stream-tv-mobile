@@ -11,6 +11,7 @@ import {
   Text,
   Pressable,
   Animated,
+  Platform,
   TVFocusGuideView,
   type LayoutChangeEvent,
 } from "react-native";
@@ -28,6 +29,10 @@ import PlayerScrim from "./PlayerScrim";
 import SeekBar, { type PlayerState, type SeekBarRef } from "./SeekBar";
 import SubtitlePlayer from "./SubtitlePlayer";
 
+import {
+  NOTICE_TOP_REACH,
+  ScreensaverUnavailable,
+} from "@/src/components/TV/ScreensaverUnavailable";
 import {
   SubtitleStyle,
   SUBTITLE_STYLES,
@@ -66,6 +71,7 @@ import {
 import {
   RESUME_CONTROLS_MS,
   SCRIM_GRADIENT_OUT_MS,
+  pausedNoticeText,
   playerControlsVisible,
   playerScrimState,
 } from "@/src/utils/playerScrim";
@@ -73,6 +79,9 @@ import { QualityTierId, QualityTierOption } from "@/src/utils/qualityTiers";
 import { describeStreamTier } from "@/src/utils/streamUrls";
 
 // How long the controls take to fade in or out.
+/** What a pause left alone says once the controls have gone. */
+const PAUSED_NOTICE = pausedNoticeText(Platform.isTVOS);
+
 /** The controls come in a little slower than they go. */
 const CONTROLS_FADE_IN_MS = 200;
 const CONTROLS_FADE_OUT_MS = 180;
@@ -533,6 +542,10 @@ const StandaloneVideoControls = memo(
       titleLingering,
     });
 
+    // A pause left alone until the controls went: a dim notice says how to
+    // go on (see the notice below).
+    const pausedNoticeShown = overlayMode && scrim.mode === "idle";
+
     // Where the controls are, for the captions to keep clear of them. All
     // three are in dp from the top of the picture, which the overlay fills.
     const [pictureHeight, setPictureHeight] = useState(0);
@@ -560,6 +573,7 @@ const StandaloneVideoControls = memo(
           ? tvCaptionPlacement({
               controlsOnScreen: controlsVisible || controlsLingering,
               titleOnScreen,
+              noticeBottom: pausedNoticeShown ? NOTICE_TOP_REACH : 0,
               panelInset: panelOpen ? PLAYER_PANEL_INSET : 0,
               pictureHeight,
               topBarBottom,
@@ -571,6 +585,7 @@ const StandaloneVideoControls = memo(
         controlsVisible,
         controlsLingering,
         titleOnScreen,
+        pausedNoticeShown,
         panelOpen,
         pictureHeight,
         topBarBottom,
@@ -956,6 +971,18 @@ const StandaloneVideoControls = memo(
           selectedSubtitleOpacity={subtitleOpacity}
           controlsInset={captionInset}
         />
+        {/* A pause left alone until the controls went. The screen is almost
+            dark and stays so until the screensaver takes over: a dim notice,
+            the screensaver's own, says how to go on. It moves between the
+            top corners, as nothing should sit still on a screen left alone,
+            and the captions are at the bottom. */}
+        {pausedNoticeShown ? (
+          <ScreensaverUnavailable
+            title={PAUSED_NOTICE.title}
+            subtitle={PAUSED_NOTICE.subtitle}
+            corners="top"
+          />
+        ) : null}
         {/* The parts fade, not the whole: the title can stay after the
             rest has gone (useTitleLinger). */}
         <View style={[controlsContainerStyle, { maxWidth: window.width }]}>

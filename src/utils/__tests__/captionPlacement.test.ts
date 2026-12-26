@@ -64,6 +64,25 @@ describe("tvCaptionPlacement", () => {
     });
   });
 
+  describe("with the paused notice in a top corner", () => {
+    it("keeps a top caption below the notice and leaves a bottom one alone", () => {
+      expect(place({ controlsOnScreen: false, noticeBottom: 160 })).toEqual({
+        top: 160,
+        bottom: 0,
+      });
+    });
+
+    it("needs no measurement of the controls, which are away", () => {
+      expect(
+        place({ controlsOnScreen: false, noticeBottom: 160, seekBarTop: 0 }),
+      ).toEqual({ top: 160, bottom: 0 });
+    });
+
+    it("leaves a caption where it is without a notice", () => {
+      expect(place({ controlsOnScreen: false, noticeBottom: 0 })).toBeNull();
+    });
+  });
+
   describe("with the settings panel open", () => {
     it("centres a caption in the picture left of the panel, at its usual height", () => {
       // The controls are off the screen while the panel is open.
