@@ -425,6 +425,19 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
       playerState === "stalled" ||
       playerState === "codec-loading";
 
+    // The track is thin until the bar has the focus. It grows inside a box
+    // of one height, so nothing around it moves.
+    const trackInset = isFocused ? styles.trackFocused : styles.trackResting;
+    const hint = isFocused
+      ? `${
+          isHolding
+            ? "Scrubbing..."
+            : `← → Skip ${SKIP_SECONDS}s • Hold to scrub`
+        }${scrubRate !== 1 ? ` ${Math.round(scrubRate)}x` : ""}`
+      : isLoadingState
+        ? getDisplayMessage()
+        : null;
+
     return (
       <Pressable
         ref={pressableRef}
@@ -442,25 +455,6 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
         isTVSelectable={true}
         hasTVPreferredFocus={hasTVPreferredFocus}
       >
-        {/* Instructions when focused - positioned above seek bar */}
-        {isFocused && (
-          <View style={styles.instructionsContainer}>
-            <Text style={styles.instructionsText}>
-              {isHolding
-                ? "Scrubbing..."
-                : `← → Skip ${SKIP_SECONDS}s • Hold to scrub`}
-              {scrubRate !== 1 ? `${Math.round(scrubRate)}x` : null}
-            </Text>
-          </View>
-        )}
-
-        {/* Loading state message - positioned above seek bar when not focused */}
-        {!isFocused && isLoadingState && getDisplayMessage() && (
-          <View style={styles.messageContainer}>
-            <Text style={styles.messageText}>{getDisplayMessage()}</Text>
-          </View>
-        )}
-
         {/* Main content container with icon and seek bar */}
         <View style={styles.mainContentContainer}>
           {/* State Icon - now uses dynamic state management */}
@@ -491,12 +485,13 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
 
           {/* Seek bar background */}
           <View style={styles.seekBarContainer} onLayout={handleSeekBarLayout}>
-            <View style={styles.seekBarBackground} />
+            <View style={[styles.seekBarBackground, trackInset]} />
 
             {/* Current progress */}
             <View
               style={[
                 styles.seekBarProgress,
+                trackInset,
                 { width: `${progressPercentage}%` },
               ]}
             />
@@ -506,6 +501,7 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
               <View
                 style={[
                   styles.seekBarPreview,
+                  trackInset,
                   { width: `${seekProgressPercentage}%` },
                 ]}
               />
@@ -513,7 +509,7 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
 
             {/* Loading overlay for loading states */}
             {isLoadingState && (
-              <View style={styles.loadingOverlay}>
+              <View style={[styles.loadingOverlay, trackInset]}>
                 {/* Shimmer highlight that sweeps across */}
                 <Animated.View
                   style={[styles.shimmerHighlight, animatedShimmerStyle]}
@@ -548,6 +544,11 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
               ? "--:--"
               : formatTime(isSeeking ? seekTime : currentTime)}
           </Text>
+          {/* Between the two times, on their line: what the keys do while
+              the bar has the focus, or what the player is waiting for. */}
+          <Text style={styles.hintText} numberOfLines={1}>
+            {hint}
+          </Text>
           <Text style={[styles.timeText, isFocused && styles.timeTextFocused]}>
             {duration <= 0 ? "--:--" : formatTime(duration)}
           </Text>
@@ -569,30 +570,22 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
 
-  instructionsContainer: {
-    alignItems: "center",
-    marginBottom: 8,
-    position: "absolute",
-    top: 16, // Position below the seek bar
-    left: "42%",
-  },
-
-  instructionsText: {
+  hintText: {
     color: "#CCCCCC",
+    flex: 1,
     fontSize: 12,
     fontWeight: "500",
+    marginHorizontal: 12,
     textAlign: "center",
   },
 
   loadingOverlay: {
     backgroundColor: "rgba(255, 255, 255, 0.1)",
     borderRadius: 3,
-    bottom: 0,
     left: 0,
     overflow: "hidden",
     position: "absolute",
     right: 0,
-    top: 0,
   },
 
   mainContentContainer: {
@@ -601,30 +594,14 @@ const styles = StyleSheet.create({
     marginBottom: 7,
   },
 
-  messageContainer: {
-    alignItems: "center",
-    marginBottom: 8,
-    position: "absolute",
-    top: 16, // Position above the seek bar
-    left: "50%",
-    transform: [{ translateX: -50 }], // Center horizontally
-  },
-
-  messageText: {
-    color: "#CCCCCC",
-    fontSize: 12,
-    fontWeight: "500",
-    textAlign: "center",
-  },
-
   playbackDot: {
     position: "absolute",
-    top: -2,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    top: -1,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     backgroundColor: "#FFFFFF",
-    marginLeft: -5, // Center the dot
+    marginLeft: -4, // Center the dot
     zIndex: 2,
   },
 
@@ -653,28 +630,25 @@ const styles = StyleSheet.create({
   },
 
   seekBarBackground: {
-    backgroundColor: "rgba(255, 255, 255, 0.3)",
+    backgroundColor: "rgba(255, 255, 255, 0.45)",
     borderRadius: 8,
-    bottom: 0,
     left: 0,
     position: "absolute",
     right: 0,
-    top: 0,
   },
 
+  // The box the track is drawn in: the height of the track at its thickest
+  // and a little over, so the track can change without moving anything.
   seekBarContainer: {
-    backgroundColor: "rgba(255, 255, 255, 0.3)",
-    borderRadius: 3,
     flex: 1,
     height: 6,
     position: "relative",
   },
 
   seekBarPreview: {
-    height: "100%",
     backgroundColor: "#FFD700", // Gold color for seek preview
+    borderRadius: 8,
     position: "absolute",
-    top: 0,
     left: 0,
     opacity: 0.8,
   },
@@ -682,10 +656,8 @@ const styles = StyleSheet.create({
   seekBarProgress: {
     backgroundColor: "#FFFFFF",
     borderRadius: 8,
-    height: "100%",
     left: 0,
     position: "absolute",
-    top: 0,
   },
 
   seekDot: {
@@ -719,6 +691,7 @@ const styles = StyleSheet.create({
   },
 
   timeContainer: {
+    alignItems: "center",
     flexDirection: "row",
     justifyContent: "space-between",
     marginBottom: 8,
@@ -733,6 +706,17 @@ const styles = StyleSheet.create({
   timeTextFocused: {
     color: "#FFFFFF",
     fontWeight: "600",
+  },
+
+  // 5 dp of the 6 with the focus, 3 dp without.
+  trackFocused: {
+    bottom: 0.5,
+    top: 0.5,
+  },
+
+  trackResting: {
+    bottom: 1.5,
+    top: 1.5,
   },
 });
 

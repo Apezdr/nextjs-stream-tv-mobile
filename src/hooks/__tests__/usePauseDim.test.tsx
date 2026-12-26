@@ -8,7 +8,10 @@ import {
   PauseDimInput,
   pauseDimIntent,
   usePauseDim,
+  usePauseIdleStage,
 } from "../usePauseDim";
+
+import { PAUSE_IDLE_STAGE_MS } from "@/src/utils/playerScrim";
 
 describe("pauseDimIntent", () => {
   const intent = (input: PauseDimInput, hasPlayed = true) =>
@@ -152,5 +155,83 @@ describe("usePauseDim", () => {
     wait(PAUSE_DIM_DELAY_MS);
     set({ ...PAUSED, isEpisodeSwitching: true });
     expect(dimmed).toBe(false);
+  });
+});
+
+describe("usePauseIdleStage", () => {
+  let stage: number | null = null;
+  const Probe = (props: { paused: boolean; isRemoteActive: boolean }) => {
+    stage = usePauseIdleStage(props.paused, props.isRemoteActive);
+    return null;
+  };
+  let renderer: ReactTestRenderer;
+  const render = (paused: boolean, isRemoteActive: boolean) => {
+    act(() => {
+      if (renderer) {
+        renderer.update(
+          <Probe paused={paused} isRemoteActive={isRemoteActive} />,
+        );
+      } else {
+        renderer = create(
+          <Probe paused={paused} isRemoteActive={isRemoteActive} />,
+        );
+      }
+    });
+  };
+  const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms));
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    stage = null;
+    renderer = undefined as unknown as ReactTestRenderer;
+  });
+  afterEach(() => {
+    act(() => renderer?.unmount());
+    jest.useRealTimers();
+  });
+
+  it("stays at 0 while the remote is in use", () => {
+    render(true, true);
+    wait(PAUSE_IDLE_STAGE_MS[2] + 1000);
+    expect(stage).toBe(0);
+  });
+
+  it("stays at 0 while nothing is paused", () => {
+    render(false, false);
+    wait(PAUSE_IDLE_STAGE_MS[2] + 1000);
+    expect(stage).toBe(0);
+  });
+
+  it("goes through the stages as a pause is left alone", () => {
+    render(true, false);
+    expect(stage).toBe(0);
+    wait(PAUSE_IDLE_STAGE_MS[0]);
+    expect(stage).toBe(1);
+    wait(PAUSE_IDLE_STAGE_MS[1] - PAUSE_IDLE_STAGE_MS[0]);
+    expect(stage).toBe(2);
+    wait(PAUSE_IDLE_STAGE_MS[2] - PAUSE_IDLE_STAGE_MS[1]);
+    expect(stage).toBe(3);
+    wait(60_000);
+    expect(stage).toBe(3);
+  });
+
+  it("goes back to 0 at a key press, and starts over when it is left again", () => {
+    render(true, false);
+    wait(PAUSE_IDLE_STAGE_MS[1]);
+    expect(stage).toBe(2);
+    render(true, true);
+    expect(stage).toBe(0);
+    render(true, false);
+    expect(stage).toBe(0);
+    wait(PAUSE_IDLE_STAGE_MS[0]);
+    expect(stage).toBe(1);
+  });
+
+  it("goes back to 0 the moment the video plays", () => {
+    render(true, false);
+    wait(PAUSE_IDLE_STAGE_MS[2]);
+    expect(stage).toBe(3);
+    render(false, false);
+    expect(stage).toBe(0);
   });
 });

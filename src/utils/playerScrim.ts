@@ -1,0 +1,179 @@
+// src/utils/playerScrim.ts
+//
+// What the TV player draws over the picture so that its controls can be
+// read: gradients at the edges the controls sit on, which leave the middle
+// of the picture as it was, and one even dim over all of it for a paused
+// picture. These are the rules; PlayerScrim draws them.
+//
+// The two do different jobs and are kept apart. The gradients give the
+// controls their contrast and come and go with them. The even dim is for a
+// picture that has stopped: a little while it is paused, and more the
+// longer nobody touches the remote, until the controls leave too and almost
+// nothing is lit. A still frame is what burns into a screen.
+
+/** What is showing over the picture. */
+export type PlayerScrimMode =
+  /** Nothing: the video plays by itself. */
+  | "hidden"
+  /** The controls: title row at the top, seek bar and buttons below. */
+  | "controls"
+  /** The controls with the episode strip open under them. */
+  | "episodes"
+  /** The settings panel, at the right. */
+  | "settings"
+  /** A pause left alone until the controls went away. */
+  | "idle";
+
+/**
+ * How long a paused player is left alone before each deeper dim, counted
+ * from when the remote stops counting as in use (5 s after the last key):
+ * about 10 s, 30 s and 60 s after the last press.
+ */
+export const PAUSE_IDLE_STAGE_MS = [5_000, 25_000, 55_000] as const;
+/** How much of the picture's light each of those stages takes away. */
+export const PAUSE_IDLE_DIM = [0.4, 0.65, 0.85] as const;
+/** 0 is a pause that is being used, or no pause at all. */
+export type PauseIdleStage = 0 | 1 | 2 | 3;
+/** From this stage on the controls are put away as well. */
+export const PAUSE_IDLE_HIDES_CONTROLS: PauseIdleStage = 3;
+
+/** The even dim under each thing that can show, while the video plays. */
+const MODE_DIM: Record<PlayerScrimMode, number> = {
+  hidden: 0,
+  controls: 0.05,
+  episodes: 0.1,
+  settings: 0.1,
+  idle: 0,
+};
+/** And once it is paused, whatever shows. */
+export const PAUSED_DIM = 0.15;
+
+export interface PlayerScrimInput {
+  controlsVisible: boolean;
+  panelOpen: boolean;
+  /** The episode strip is open under the controls. */
+  episodesOpen: boolean;
+  /** The video is paused (usePauseDim: not loading, seeking or rebuffering). */
+  paused: boolean;
+  idleStage: PauseIdleStage;
+}
+
+export interface PlayerScrimState {
+  mode: PlayerScrimMode;
+  /** The even dim over the whole picture, 0 to 1. */
+  dim: number;
+}
+
+export function playerScrimState({
+  controlsVisible,
+  panelOpen,
+  episodesOpen,
+  paused,
+  idleStage,
+}: PlayerScrimInput): PlayerScrimState {
+  const mode: PlayerScrimMode = panelOpen
+    ? "settings"
+    : controlsVisible
+      ? episodesOpen
+        ? "episodes"
+        : "controls"
+      : paused && idleStage >= PAUSE_IDLE_HIDES_CONTROLS
+        ? "idle"
+        : "hidden";
+  if (!paused) return { mode, dim: MODE_DIM[mode] };
+  return {
+    mode,
+    dim: idleStage > 0 ? PAUSE_IDLE_DIM[idleStage - 1] : PAUSED_DIM,
+  };
+}
+
+/** Whether the controls show. A pause left alone long enough hides them. */
+export function playerControlsVisible({
+  panelOpen,
+  isRemoteActive,
+  isPlaying,
+  idleStage,
+}: {
+  panelOpen: boolean;
+  isRemoteActive: boolean;
+  isPlaying: boolean;
+  idleStage: PauseIdleStage;
+}): boolean {
+  if (panelOpen) return false;
+  if (isRemoteActive) return true;
+  return !isPlaying && idleStage < PAUSE_IDLE_HIDES_CONTROLS;
+}
+
+/** One stop of a gradient: where along it (0 to 1) and how black. */
+export interface ScrimStop {
+  offset: number;
+  opacity: number;
+}
+
+/**
+ * The gradients, each over the part of the picture it covers. Offsets run
+ * from the edge of that part nearest the middle of the picture (0) to the
+ * edge of the picture (1), except `top`, which runs down from the top edge.
+ */
+export const SCRIM_GRADIENTS = {
+  /** The top 30% of the picture: behind the title row. */
+  top: {
+    extent: 0.3,
+    stops: [
+      { offset: 0, opacity: 0.7 },
+      { offset: 0.27, opacity: 0.5 },
+      { offset: 0.6, opacity: 0.2 },
+      { offset: 1, opacity: 0 },
+    ],
+  },
+  /** The bottom 40%: behind the captions, the seek bar and the buttons. */
+  bottom: {
+    extent: 0.4,
+    stops: [
+      { offset: 0, opacity: 0 },
+      { offset: 0.25, opacity: 0.15 },
+      { offset: 0.5, opacity: 0.45 },
+      { offset: 0.75, opacity: 0.75 },
+      { offset: 1, opacity: 0.95 },
+    ],
+  },
+  /** The bottom 65%: the controls stand higher over the open episodes. */
+  episodes: {
+    extent: 0.65,
+    stops: [
+      { offset: 0, opacity: 0 },
+      { offset: 0.2, opacity: 0.25 },
+      { offset: 0.45, opacity: 0.6 },
+      { offset: 0.7, opacity: 0.85 },
+      { offset: 1, opacity: 0.98 },
+    ],
+  },
+  /** The right 55%: behind the settings panel, clear of the left. */
+  right: {
+    extent: 0.55,
+    stops: [
+      { offset: 0, opacity: 0 },
+      { offset: 0.35, opacity: 0.25 },
+      { offset: 1, opacity: 0.65 },
+    ],
+  },
+} as const satisfies Record<
+  string,
+  { extent: number; stops: readonly ScrimStop[] }
+>;
+
+export type ScrimGradient = keyof typeof SCRIM_GRADIENTS;
+
+/** How strongly each gradient is drawn in each mode: 0 is not at all. */
+export const SCRIM_STRENGTH: Record<
+  PlayerScrimMode,
+  Record<ScrimGradient, number>
+> = {
+  hidden: { top: 0, bottom: 0, episodes: 0, right: 0 },
+  controls: { top: 1, bottom: 1, episodes: 0, right: 0 },
+  // A top of 40% in place of 70%.
+  episodes: { top: 0.57, bottom: 0, episodes: 1, right: 0 },
+  // A bottom of 20% in place of 95%: the captions are still down there.
+  settings: { top: 0, bottom: 0.21, episodes: 0, right: 1 },
+  idle: { top: 0, bottom: 0, episodes: 0, right: 0 },
+};

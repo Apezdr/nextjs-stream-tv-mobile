@@ -24,6 +24,41 @@ export const PLAYER_PANEL_MARGIN = 32;
  */
 export const PLAYER_PANEL_INSET = PLAYER_PANEL_WIDTH + PLAYER_PANEL_MARGIN + 12;
 
+/**
+ * The delivery badge as the TV player writes it: "Original · Dolby Vision",
+ * like "Transcode · 4K". The labels reach the player in two shapes, some
+ * from the server with the detail in brackets, and one screen shows one.
+ */
+export function formatDeliveryBadge(
+  label: string | null | undefined,
+): string | null {
+  if (!label) return null;
+  const bracketed = /^(.*\S)\s*\(([^()]+)\)$/.exec(label);
+  return bracketed ? `${bracketed[1]} · ${bracketed[2]}` : label;
+}
+
+/** How much of a scrolling list's edge fades where the list goes on, dp. */
+export const PANEL_LIST_FADE = 28;
+
+/**
+ * The fade at the two ends of the panel's list, for a list taller than the
+ * panel: only at an end the list continues past, so a list that fits has
+ * none and one scrolled to its last row has none under it. `room` is the
+ * height the list has, `size` its own height, `offset` how far it is
+ * scrolled.
+ */
+export function panelListFade(
+  room: number,
+  size: number,
+  offset: number,
+): { start: number; end: number } {
+  if (room <= 0 || size <= room + 1) return { start: 0, end: 0 };
+  return {
+    start: offset > 1 ? PANEL_LIST_FADE : 0,
+    end: offset + room < size - 1 ? PANEL_LIST_FADE : 0,
+  };
+}
+
 export type PlayerPanelAvailability = Record<PlayerPanelTab, boolean>;
 
 /** The tabs a title has something to show in, in order. */

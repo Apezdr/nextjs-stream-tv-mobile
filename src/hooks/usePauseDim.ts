@@ -1,5 +1,7 @@
 // The TV player darkens a paused picture: a still frame is what burns into
-// a screen, and the viewer is using the controls, not watching.
+// a screen, and the viewer is using the controls, not watching. How dark is
+// in src/utils/playerScrim.ts; this says when a picture is paused, and for
+// how long it has been left alone.
 //
 // "Paused" is not `!playing`. The player also stops playing while it loads,
 // seeks and rebuffers, and a picture that darkened on each of those would
@@ -11,18 +13,10 @@
 import type { VideoPlayerStatus } from "expo-video";
 import { useEffect, useState } from "react";
 
-/** How long the player sits paused before the picture darkens. */
+import { PAUSE_IDLE_STAGE_MS, PauseIdleStage } from "@/src/utils/playerScrim";
+
+/** How long the player sits not playing before it counts as paused. */
 export const PAUSE_DIM_DELAY_MS = 600;
-/** The paused picture darkens over this long. */
-export const PAUSE_DIM_IN_MS = 400;
-/** It clears faster than that, so playback is not held up by it. */
-export const PAUSE_DIM_OUT_MS = 200;
-/**
- * How much of the paused picture's light the dim takes away. The controls
- * add their own 30% over it and the settings panel its 25%, so the picture
- * ends near 60% darker under either.
- */
-export const PAUSE_DIM_OPACITY = 0.45;
 
 export interface PauseDimInput {
   isPlaying: boolean;
@@ -70,4 +64,32 @@ export function usePauseDim(input: PauseDimInput): boolean {
   }, [intent]);
 
   return dimmed;
+}
+
+/**
+ * How long a paused picture has been left alone, as a stage: 0 while the
+ * remote is in use (or nothing is paused), then 1, 2 and 3 as the pause
+ * goes on untouched. Any key press takes it back to 0.
+ */
+export function usePauseIdleStage(
+  paused: boolean,
+  isRemoteActive: boolean,
+): PauseIdleStage {
+  const leftAlone = paused && !isRemoteActive;
+  const [stage, setStage] = useState<PauseIdleStage>(0);
+
+  useEffect(() => {
+    if (!leftAlone) {
+      setStage(0);
+      return;
+    }
+    const timers = PAUSE_IDLE_STAGE_MS.map((delay, index) =>
+      setTimeout(() => setStage((index + 1) as PauseIdleStage), delay),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [leftAlone]);
+
+  // The stage is read in the same render that ends the pause, before the
+  // effect above has cleared it: the picture must not stay dark for a frame.
+  return leftAlone ? stage : 0;
 }

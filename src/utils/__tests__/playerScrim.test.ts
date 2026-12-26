@@ -1,0 +1,142 @@
+// What the TV player draws over the picture, and when its controls show.
+import {
+  PAUSED_DIM,
+  PAUSE_IDLE_DIM,
+  PlayerScrimInput,
+  SCRIM_GRADIENTS,
+  SCRIM_STRENGTH,
+  playerControlsVisible,
+  playerScrimState,
+} from "../playerScrim";
+
+const state = (input: Partial<PlayerScrimInput>) =>
+  playerScrimState({
+    controlsVisible: false,
+    panelOpen: false,
+    episodesOpen: false,
+    paused: false,
+    idleStage: 0,
+    ...input,
+  });
+
+describe("playerScrimState", () => {
+  it("draws nothing over a video that plays by itself", () => {
+    expect(state({})).toEqual({ mode: "hidden", dim: 0 });
+  });
+
+  it("puts the gradients behind the controls and barely dims the picture", () => {
+    const { mode, dim } = state({ controlsVisible: true });
+    expect(mode).toBe("controls");
+    expect(dim).toBeGreaterThan(0);
+    expect(dim).toBeLessThanOrEqual(0.05);
+  });
+
+  it("has its own gradients for the open episode strip and for the panel", () => {
+    expect(state({ controlsVisible: true, episodesOpen: true }).mode).toBe(
+      "episodes",
+    );
+    expect(state({ panelOpen: true }).mode).toBe("settings");
+    // The panel hides the controls; whatever the strip was doing is moot.
+    expect(state({ panelOpen: true, episodesOpen: true }).mode).toBe(
+      "settings",
+    );
+  });
+
+  it("dims a paused picture the same under the controls and under the panel", () => {
+    expect(state({ controlsVisible: true, paused: true })).toEqual({
+      mode: "controls",
+      dim: PAUSED_DIM,
+    });
+    expect(state({ panelOpen: true, paused: true })).toEqual({
+      mode: "settings",
+      dim: PAUSED_DIM,
+    });
+  });
+
+  it("dims a pause more at each stage it is left alone", () => {
+    const dims = ([1, 2, 3] as const).map(
+      (idleStage) =>
+        state({ controlsVisible: idleStage < 3, paused: true, idleStage }).dim,
+    );
+    expect(dims).toEqual([...PAUSE_IDLE_DIM]);
+    expect(dims[0]).toBeGreaterThan(PAUSED_DIM);
+    expect(dims[1]).toBeGreaterThan(dims[0]);
+    expect(dims[2]).toBeGreaterThan(dims[1]);
+  });
+
+  it("drops the gradients with the controls at the last stage", () => {
+    expect(
+      state({ controlsVisible: false, paused: true, idleStage: 3 }).mode,
+    ).toBe("idle");
+    expect(SCRIM_STRENGTH.idle).toEqual({
+      top: 0,
+      bottom: 0,
+      episodes: 0,
+      right: 0,
+    });
+  });
+
+  it("ignores a stage left over from a pause that has ended", () => {
+    expect(state({ paused: false, idleStage: 3 })).toEqual({
+      mode: "hidden",
+      dim: 0,
+    });
+  });
+});
+
+describe("playerControlsVisible", () => {
+  const visible = (
+    input: Partial<Parameters<typeof playerControlsVisible>[0]>,
+  ) =>
+    playerControlsVisible({
+      panelOpen: false,
+      isRemoteActive: false,
+      isPlaying: true,
+      idleStage: 0,
+      ...input,
+    });
+
+  it("shows them while the remote is in use or the video is not playing", () => {
+    expect(visible({})).toBe(false);
+    expect(visible({ isRemoteActive: true })).toBe(true);
+    expect(visible({ isPlaying: false })).toBe(true);
+  });
+
+  it("makes way for the settings panel", () => {
+    expect(visible({ panelOpen: true, isRemoteActive: true })).toBe(false);
+    expect(visible({ panelOpen: true, isPlaying: false })).toBe(false);
+  });
+
+  it("keeps them through the first stages of a pause left alone, then puts them away", () => {
+    expect(visible({ isPlaying: false, idleStage: 1 })).toBe(true);
+    expect(visible({ isPlaying: false, idleStage: 2 })).toBe(true);
+    expect(visible({ isPlaying: false, idleStage: 3 })).toBe(false);
+  });
+
+  it("brings them back at a key press", () => {
+    expect(
+      visible({ isPlaying: false, idleStage: 3, isRemoteActive: true }),
+    ).toBe(true);
+  });
+});
+
+describe("the gradients", () => {
+  it("each run from clear to their darkest at the edge of the picture", () => {
+    for (const name of ["bottom", "episodes", "right"] as const) {
+      const { stops } = SCRIM_GRADIENTS[name];
+      expect(stops[0]).toEqual({ offset: 0, opacity: 0 });
+      expect(stops[stops.length - 1].offset).toBe(1);
+      const opacities = stops.map((stop) => stop.opacity);
+      expect([...opacities].sort((a, b) => a - b)).toEqual(opacities);
+    }
+    const top = SCRIM_GRADIENTS.top.stops;
+    expect(top[0].offset).toBe(0);
+    expect(top[top.length - 1]).toEqual({ offset: 1, opacity: 0 });
+  });
+
+  it("leave the middle of the picture alone", () => {
+    expect(
+      SCRIM_GRADIENTS.top.extent + SCRIM_GRADIENTS.bottom.extent,
+    ).toBeLessThan(1);
+  });
+});

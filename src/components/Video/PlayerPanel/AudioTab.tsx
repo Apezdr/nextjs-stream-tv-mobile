@@ -105,6 +105,12 @@ export const AudioList = memo(
               option.groupId === selectedFormatGroupId && option.isSupported,
           )?.groupId;
 
+    // On Auto, the format the player landed on is named under "Auto", not
+    // ticked: two ticks in one list read as two choices.
+    const resolvedFormat = isAutoFormat
+      ? formatOptions.find((option) => option.groupId === selectedFormatGroupId)
+      : undefined;
+
     return (
       <>
         {languageSectionVisible && (
@@ -138,6 +144,9 @@ export const AudioList = memo(
             {autoRowVisible && (
               <PanelRow
                 label="Auto"
+                detail={
+                  resolvedFormat ? `Playing: ${resolvedFormat.label}` : null
+                }
                 applied={isAutoFormat}
                 entry={autoIsEntry}
                 onPress={() => {
@@ -153,11 +162,9 @@ export const AudioList = memo(
                 detail={
                   option.isSupported ? null : "Not supported on this device"
                 }
-                applied={option.groupId === selectedFormatGroupId}
-                // While on Auto, the ticked format is what the player
-                // resolved to, not a viewer's choice — dim it so "Auto"
-                // reads as the active mode.
-                implied={isAutoFormat}
+                applied={
+                  !isAutoFormat && option.groupId === selectedFormatGroupId
+                }
                 disabled={!option.isSupported}
                 entry={option.groupId === formatEntry}
                 onPress={() => {

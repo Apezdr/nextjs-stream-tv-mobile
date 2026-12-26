@@ -111,22 +111,22 @@ const PINNED_DV: DirectPlayInfo = {
 const AUTO_ROW = {
   id: "auto",
   label: "Auto",
-  description: expect.stringMatching(/Adapts/),
+  description: expect.stringMatching(/adjusts quality/),
 };
 const ORIGINAL_ROW = {
   id: "original",
   label: "Original",
-  description: expect.stringMatching(/pinned/),
+  description: expect.stringMatching(/original video quality/),
 };
 const DIRECT_PLAY_ROW = {
   id: "directplay",
   label: "Direct Play",
-  description: expect.stringMatching(/untouched file/),
+  description: expect.stringMatching(/original file/),
 };
 const TRANSCODE_ROW = {
   id: "transcode",
   label: "Transcoded only",
-  description: expect.stringMatching(/ladder/),
+  description: expect.stringMatching(/converted video/),
 };
 
 describe("resolveAvailableTiers", () => {
@@ -511,7 +511,7 @@ describe("fileTierWithholdReason (device-side veto over a served file)", () => {
     expect(resolveAvailableTiers(P8, "android-tv", SHIELD)[2]).toEqual({
       id: "directplay",
       label: "Direct Play",
-      description: expect.stringMatching(/untouched file/),
+      description: expect.stringMatching(/original file/),
     });
     expect(
       resolveTierSourceURL(MASTER, "directplay", P8, "android-tv", SHIELD),
@@ -885,7 +885,7 @@ describe("device codec gate", () => {
         resolveAvailableTiers(AVC_OFFERED, "android-tv", caps)[1],
       ).toMatchObject({
         id: "original",
-        description: expect.stringMatching(/pinned/i),
+        description: expect.stringMatching(/original video quality/i),
       });
     }
   });

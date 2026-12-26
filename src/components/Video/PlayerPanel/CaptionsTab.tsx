@@ -14,6 +14,7 @@ import {
 
 import {
   PANEL_COLORS,
+  PANEL_TICK_ICON,
   PanelDivider,
   PanelRow,
   PanelSectionTitle,
@@ -218,7 +219,7 @@ const OpacityChoice = memo(
             <>
               {selected ? (
                 <Ionicons
-                  name="checkmark"
+                  name={PANEL_TICK_ICON}
                   size={14}
                   color={
                     focused ? PANEL_COLORS.appliedOnFocus : PANEL_COLORS.applied

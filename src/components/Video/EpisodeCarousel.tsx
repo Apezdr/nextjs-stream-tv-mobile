@@ -25,7 +25,7 @@ import { Colors } from "@/src/constants/Colors";
 import { TVDeviceEpisode } from "@/src/data/types/content.types";
 import { isWatchCompleted } from "@/src/utils/watchProgress";
 
-// Container height when only the "View Available Episodes" label is visible.
+// Container height when only the "Episodes" label is visible.
 const COLLAPSED_HEIGHT = 30;
 // Container height when the full episode strip is visible. Sized to fit the
 // section title, the thumbnail, the title, and the progress bar without
@@ -325,7 +325,7 @@ const EpisodeCarousel = React.memo(
       };
     });
 
-    // Animated style for the "View Available Episodes" label
+    // Animated style for the "Episodes" label
     const animatedLabelStyle = useAnimatedStyle(() => {
       return {
         opacity: labelOpacity.value,
@@ -383,13 +383,11 @@ const EpisodeCarousel = React.memo(
           >
             <Text style={styles.sectionTitle}>Episodes</Text>
 
-            {/* "View Available Episodes" label - shown when collapsed */}
+            {/* "Episodes" label - shown when collapsed */}
             <Animated.View
               style={[styles.viewEpisodesLabel, animatedLabelStyle]}
             >
-              <Text style={styles.viewEpisodesText}>
-                - View Available Episodes -
-              </Text>
+              <Text style={styles.viewEpisodesText}>Episodes</Text>
             </Animated.View>
 
             <Animated.View
@@ -440,7 +438,7 @@ const EpisodeCarousel = React.memo(
           trapFocusDown
           onFocus={handleContainerFocus}
         >
-          {/* "View Available Episodes" label - shown when collapsed. Pure
+          {/* "Episodes" label - shown when collapsed. Pure
               visual hint, non-focusable. DOWN-from-captions routes through
               the guide's `destinations` to the current-episode Pressable
               directly, so the label never needs to capture focus. */}
@@ -449,18 +447,10 @@ const EpisodeCarousel = React.memo(
             focusable={false}
           >
             <View style={styles.viewEpisodesContent}>
+              <Text style={styles.viewEpisodesText}>Episodes</Text>
               <Ionicons
                 name="chevron-down"
-                size={16}
-                color="#CCCCCC"
-                style={styles.viewEpisodesArrow}
-              />
-              <Text style={styles.viewEpisodesText}>
-                View Available Episodes
-              </Text>
-              <Ionicons
-                name="chevron-down"
-                size={16}
+                size={14}
                 color="#CCCCCC"
                 style={styles.viewEpisodesArrow}
               />
@@ -618,7 +608,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     height: COLLAPSED_HEIGHT,
     justifyContent: "center",
-    paddingVertical: 8,
+    paddingVertical: 4,
   },
   viewEpisodesContent: {
     alignItems: "center",
@@ -627,10 +617,9 @@ const styles = StyleSheet.create({
   },
   viewEpisodesText: {
     color: "#CCCCCC",
-    fontSize: 12,
-    fontStyle: "italic",
-    letterSpacing: 0.5,
-    marginHorizontal: 8,
+    fontSize: 13,
+    fontWeight: "600",
+    marginRight: 6,
     opacity: 0.9,
     textAlign: "center",
   },

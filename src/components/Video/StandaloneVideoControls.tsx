@@ -24,6 +24,7 @@ import PlayerSettingsPanel, {
   PLAYER_PANEL_TABS,
 } from "./PlayerPanel/PlayerSettingsPanel";
 import { QualityTabProps } from "./PlayerPanel/QualityTab";
+import PlayerScrim from "./PlayerScrim";
 import SeekBar, { type PlayerState, type SeekBarRef } from "./SeekBar";
 import SubtitlePlayer from "./SubtitlePlayer";
 
@@ -44,25 +45,29 @@ import {
   useAudioTracks,
 } from "@/src/hooks/useAudioTracks";
 import { useDimensions } from "@/src/hooks/useDimensions";
-import {
-  PAUSE_DIM_IN_MS,
-  PAUSE_DIM_OPACITY,
-  PAUSE_DIM_OUT_MS,
-  usePauseDim,
-} from "@/src/hooks/usePauseDim";
+import { usePauseDim, usePauseIdleStage } from "@/src/hooks/usePauseDim";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
 import {
   captionButtonLabel,
   pickDefaultCaptionLabel,
 } from "@/src/utils/autoCaptions";
 import { tvCaptionPlacement } from "@/src/utils/captionPlacement";
-import { PLAYER_PANEL_INSET, PlayerPanelTab } from "@/src/utils/playerPanel";
+import {
+  PLAYER_PANEL_INSET,
+  PlayerPanelTab,
+  formatDeliveryBadge,
+} from "@/src/utils/playerPanel";
+import {
+  playerControlsVisible,
+  playerScrimState,
+} from "@/src/utils/playerScrim";
 import { QualityTierId, QualityTierOption } from "@/src/utils/qualityTiers";
 import { describeStreamTier } from "@/src/utils/streamUrls";
 
 // How long the controls take to fade in or out.
-const CONTROLS_FADE_MS = 300;
-const PAUSE_DIM_COLOR = "#000000";
+/** The controls come in a little slower than they go. */
+const CONTROLS_FADE_IN_MS = 200;
+const CONTROLS_FADE_OUT_MS = 180;
 
 interface StandaloneVideoControlsProps {
   player: VideoPlayer; // expo-video player instance
@@ -389,10 +394,21 @@ const StandaloneVideoControls = memo(
     // Create animated value for opacity
     const fadeAnim = useRef(new Animated.Value(1)).current;
 
+    // What counts as paused is in usePauseDim: not loading, a skip or a
+    // rebuffer. A pause left alone goes through stages, and at the last the
+    // controls are put away with the picture almost dark.
+    const pauseDimmed = usePauseDim({ isPlaying, status, isEpisodeSwitching });
+    const idleStage = usePauseIdleStage(pauseDimmed, isRemoteActive);
+
     // The controls show while the remote is in use or the video is paused,
     // and make way for the settings panel while it is open.
-    const controlsVisible = !panelOpen && (isRemoteActive || !isPlaying);
-    // They fade out over CONTROLS_FADE_MS. Captions keep clear of them until
+    const controlsVisible = playerControlsVisible({
+      panelOpen,
+      isRemoteActive,
+      isPlaying,
+      idleStage,
+    });
+    // They fade out over CONTROLS_FADE_OUT_MS. Captions keep clear of them until
     // they are gone, and move back only then.
     const [controlsLingering, setControlsLingering] = useState(false);
     useEffect(() => {
@@ -402,28 +418,27 @@ const StandaloneVideoControls = memo(
       }
       const timer = setTimeout(
         () => setControlsLingering(false),
-        CONTROLS_FADE_MS,
+        CONTROLS_FADE_OUT_MS,
       );
       return () => clearTimeout(timer);
     }, [controlsVisible]);
-
-    // A paused picture is darkened, under the captions, the controls and
-    // the settings panel alike (see usePauseDim for what counts as paused).
-    const pauseDimmed = usePauseDim({ isPlaying, status, isEpisodeSwitching });
-    const pauseDimAnim = useRef(new Animated.Value(0)).current;
-    useEffect(() => {
-      Animated.timing(pauseDimAnim, {
-        toValue: pauseDimmed ? PAUSE_DIM_OPACITY : 0,
-        duration: pauseDimmed ? PAUSE_DIM_IN_MS : PAUSE_DIM_OUT_MS,
-        useNativeDriver: true,
-      }).start();
-    }, [pauseDimmed, pauseDimAnim]);
 
     const hasEpisodeCarousel =
       duration > 0 &&
       videoInfo?.type === "tv" &&
       !!episodes &&
       episodes.length > 0;
+
+    // What is drawn over the picture for the controls to be read against,
+    // and how far a paused picture is dimmed (src/utils/playerScrim.ts).
+    const [episodesOpen, setEpisodesOpen] = useState(false);
+    const scrim = playerScrimState({
+      controlsVisible,
+      panelOpen,
+      episodesOpen: episodesOpen && hasEpisodeCarousel,
+      paused: pauseDimmed,
+      idleStage,
+    });
 
     // Where the controls are, for the captions to keep clear of them. All
     // three are in dp from the top of the picture, which the overlay fills.
@@ -486,7 +501,7 @@ const StandaloneVideoControls = memo(
       const shouldShow = controlsVisible;
       Animated.timing(fadeAnim, {
         toValue: shouldShow ? 1 : 0,
-        duration: CONTROLS_FADE_MS,
+        duration: shouldShow ? CONTROLS_FADE_IN_MS : CONTROLS_FADE_OUT_MS,
         useNativeDriver: true,
       }).start();
 
@@ -764,6 +779,8 @@ const StandaloneVideoControls = memo(
         selectAutomatic,
       ],
     );
+    // One way of writing the badge, on the title row and in the panel.
+    const deliveryBadge = formatDeliveryBadge(qualityBadge);
     const qualityPanel = useMemo<QualityTabProps | null>(
       () =>
         qualityButtonVisible && qualityTiers && onSelectQualityTier
@@ -773,7 +790,7 @@ const StandaloneVideoControls = memo(
               onSelectTier: onSelectQualityTier,
               isSwitching: isQualitySwitching,
               hasDescended: hasQualityDescended,
-              nowPlaying: qualityBadge,
+              nowPlaying: deliveryBadge,
             }
           : null,
       [
@@ -783,7 +800,7 @@ const StandaloneVideoControls = memo(
         onSelectQualityTier,
         isQualitySwitching,
         hasQualityDescended,
-        qualityBadge,
+        deliveryBadge,
       ],
     );
     const isEpisode = videoInfo?.type === "tv";
@@ -833,13 +850,8 @@ const StandaloneVideoControls = memo(
 
     return (
       <View style={styles.flex1} onLayout={handlePictureLayout}>
-        {overlayMode ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.pauseDim, { opacity: pauseDimAnim }]}
-            testID="player-pause-dim"
-          />
-        ) : null}
+        {/* Under the captions, so that only the picture darkens. */}
+        {overlayMode ? <PlayerScrim mode={scrim.mode} dim={scrim.dim} /> : null}
         <SubtitlePlayer
           player={player}
           captionURLs={videoInfo?.captionURLs}
@@ -919,9 +931,9 @@ const StandaloneVideoControls = memo(
               {/* Delivery-tier badge from direct.json — the §5 "re-light
                   the Dolby Vision badge" surface. Facts only, not a
                   control; never derived from client probing. */}
-              {qualityBadge ? (
+              {deliveryBadge ? (
                 <View style={styles.qualityBadge}>
-                  <Text style={styles.qualityBadgeText}>{qualityBadge}</Text>
+                  <Text style={styles.qualityBadgeText}>{deliveryBadge}</Text>
                 </View>
               ) : null}
             </View>
@@ -1053,6 +1065,7 @@ const StandaloneVideoControls = memo(
                     }}
                     isLoading={isLoadingEpisodes}
                     disabled={isEpisodeSwitching}
+                    onExpandedChange={setEpisodesOpen}
                   />
                 </View>
               )}
@@ -1214,21 +1227,10 @@ const styles = StyleSheet.create({
   },
 
   overlayControls: {
-    backgroundColor: "rgba(0, 0, 0, 0.3)",
     bottom: 0,
     flexDirection: "column",
     left: 0,
     marginTop: 0,
-    position: "absolute",
-    right: 0,
-    top: 0,
-  },
-
-  // Under the captions and the controls: see usePauseDim.
-  pauseDim: {
-    backgroundColor: PAUSE_DIM_COLOR,
-    bottom: 0,
-    left: 0,
     position: "absolute",
     right: 0,
     top: 0,

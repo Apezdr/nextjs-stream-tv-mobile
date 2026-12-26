@@ -256,7 +256,9 @@ const rowNames = (root: ReactTestInstance) =>
 /** What is drawn with a tick. */
 const ticked = (root: ReactTestInstance) =>
   pressables(root)
-    .filter((node) => node.findAllByProps({ name: "checkmark" }).length > 0)
+    .filter(
+      (node) => node.findAllByProps({ name: "checkmark-sharp" }).length > 0,
+    )
     .map(nameOf);
 
 /** What asks for the focus as it is drawn. */
@@ -808,6 +810,44 @@ describe("the player's settings panel", () => {
       calls.onAudioTrackChange.mockClear();
       press(root, "Sound format Stereo");
       expect(calls.onAudioTrackChange).not.toHaveBeenCalled();
+    });
+
+    it("ticks Auto alone and names the format it landed on", () => {
+      const { root } = open((props) => ({
+        openTab: "audio",
+        audio: {
+          ...props.audio,
+          formatOptions: FORMATS,
+          selectedFormatGroupId: "aac",
+          isAutoFormat: true,
+          canSelectAuto: true,
+        },
+      }));
+      // One tick in the list of formats: a second, on the format that is
+      // playing, reads as two formats chosen at once.
+      expect(ticked(root)).toEqual(["Audio English", "Sound format Auto"]);
+      expect(lines(row(root, "Sound format Auto"))).toEqual([
+        "Auto",
+        "Playing: Stereo",
+      ]);
+    });
+
+    it("ticks the format the viewer chose, with nothing under Auto", () => {
+      const { root } = open((props) => ({
+        openTab: "audio",
+        audio: {
+          ...props.audio,
+          formatOptions: FORMATS,
+          selectedFormatGroupId: "eac3",
+          isAutoFormat: false,
+          canSelectAuto: true,
+        },
+      }));
+      expect(ticked(root)).toEqual([
+        "Audio English",
+        "Sound format Dolby Digital+ 5.1",
+      ]);
+      expect(lines(row(root, "Sound format Auto"))).toEqual(["Auto"]);
     });
 
     it("titles a list of formats that stands alone", () => {

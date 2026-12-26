@@ -8,6 +8,9 @@ import {
   latchPanelTabs,
   resolvePanelTab,
   splitInfoText,
+  PANEL_LIST_FADE,
+  formatDeliveryBadge,
+  panelListFade,
 } from "@/src/utils/playerPanel";
 
 const ALL = { captions: true, audio: true, quality: true, info: true };
@@ -163,5 +166,53 @@ describe("splitInfoText", () => {
       expect(passage.text.length).toBeLessThanOrEqual(INFO_PASSAGE_CHARS),
     );
     expect(passages.length).toBeGreaterThan(1);
+  });
+});
+
+describe("formatDeliveryBadge", () => {
+  it("writes a bracketed detail the way the other badges are written", () => {
+    expect(formatDeliveryBadge("Original (Dolby Vision)")).toBe(
+      "Original · Dolby Vision",
+    );
+    expect(formatDeliveryBadge("Direct Play (HDR10)")).toBe(
+      "Direct Play · HDR10",
+    );
+  });
+
+  it("leaves a label without brackets as it is", () => {
+    expect(formatDeliveryBadge("Transcode · 4K")).toBe("Transcode · 4K");
+    expect(formatDeliveryBadge("Original")).toBe("Original");
+  });
+
+  it("has nothing to show for no label", () => {
+    expect(formatDeliveryBadge(null)).toBeNull();
+    expect(formatDeliveryBadge(undefined)).toBeNull();
+    expect(formatDeliveryBadge("")).toBeNull();
+  });
+});
+
+describe("panelListFade", () => {
+  it("has no fade on a list that fits", () => {
+    expect(panelListFade(300, 200, 0)).toEqual({ start: 0, end: 0 });
+    expect(panelListFade(300, 300, 0)).toEqual({ start: 0, end: 0 });
+  });
+
+  it("fades the end a longer list continues past", () => {
+    expect(panelListFade(300, 500, 0)).toEqual({
+      start: 0,
+      end: PANEL_LIST_FADE,
+    });
+    expect(panelListFade(300, 500, 80)).toEqual({
+      start: PANEL_LIST_FADE,
+      end: PANEL_LIST_FADE,
+    });
+    expect(panelListFade(300, 500, 200)).toEqual({
+      start: PANEL_LIST_FADE,
+      end: 0,
+    });
+  });
+
+  it("has none before the list has been measured", () => {
+    expect(panelListFade(0, 500, 0)).toEqual({ start: 0, end: 0 });
   });
 });
