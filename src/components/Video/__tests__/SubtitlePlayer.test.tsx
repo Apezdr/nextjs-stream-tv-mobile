@@ -190,3 +190,138 @@ describe("SubtitlePlayer while a track is generated", () => {
     });
   });
 });
+
+// The TV player's controls draw their seek bar and buttons where a caption
+// sits. While they show, the caption is drawn clear of them.
+describe("SubtitlePlayer beside the controls", () => {
+  // The Back row ends 92 dp down; the seek bar begins 147 dp up.
+  const CONTROLS = { top: 92, bottom: 147 };
+  const mockLoad = loadCaptionTrack as jest.Mock;
+  const mockCue = useCaptionCue as jest.Mock;
+  const cueShowing = mockCue.getMockImplementation();
+  let renderer: ReactTestRenderer;
+
+  const draw = async (
+    props: Partial<React.ComponentProps<typeof SubtitlePlayer>> = {},
+  ) => {
+    await act(async () => {
+      renderer = create(
+        <SubtitlePlayer
+          player={{ currentTime: 1 }}
+          captionURLs={CAPTIONS}
+          selectedCaptionLanguage="English"
+          selectedSubtitleStyle={SUBTITLE_STYLES[1]}
+          {...props}
+        />,
+      );
+    });
+  };
+  const styleOf = (testID: string) => {
+    const [node] = renderer.root.findAllByProps({ testID });
+    return node ? StyleSheet.flatten(node.props.style) : null;
+  };
+  const cueAt = (position: "top" | "middle") =>
+    mockCue.mockImplementation(() => ({
+      start: 0,
+      end: 5,
+      text: "Hello",
+      runs: [{ text: "Hello" }],
+      position,
+    }));
+
+  afterEach(() => {
+    act(() => renderer.unmount());
+    mockCue.mockImplementation(cueShowing);
+  });
+
+  it("sits near the bottom of the picture while the controls are hidden", async () => {
+    await draw();
+    expect(styleOf("subtitle-container").bottom).toBe(50);
+    expect(styleOf("subtitle-text").padding).toBe(25);
+    expect(styleOf("subtitle-text").paddingVertical).toBeUndefined();
+  });
+
+  it("is drawn above the seek bar while the controls show", async () => {
+    await draw({ controlsInset: CONTROLS });
+    expect(styleOf("subtitle-container").bottom).toBe(147);
+    // Less padding above and below, so two lines fit over the seek bar.
+    expect(styleOf("subtitle-text").paddingVertical).toBe(8);
+    expect(styleOf("subtitle-text").padding).toBe(25);
+  });
+
+  it("goes back down when the controls are gone", async () => {
+    await draw({ controlsInset: CONTROLS });
+    await act(async () => {
+      renderer.update(
+        <SubtitlePlayer
+          player={{ currentTime: 1 }}
+          captionURLs={CAPTIONS}
+          selectedCaptionLanguage="English"
+          selectedSubtitleStyle={SUBTITLE_STYLES[1]}
+          controlsInset={null}
+        />,
+      );
+    });
+    expect(styleOf("subtitle-container").bottom).toBe(50);
+    expect(styleOf("subtitle-text").paddingVertical).toBeUndefined();
+  });
+
+  it("draws a caption placed at the top below the Back row", async () => {
+    cueAt("top");
+    await draw({ controlsInset: CONTROLS });
+    expect(styleOf("subtitle-container").top).toBe(92);
+    expect(styleOf("subtitle-container").bottom).toBeUndefined();
+  });
+
+  it("leaves a caption placed in the middle of the picture alone", async () => {
+    cueAt("middle");
+    await draw({ controlsInset: CONTROLS });
+    expect(styleOf("subtitle-container")).toMatchObject({
+      top: 0,
+      bottom: 0,
+      justifyContent: "center",
+    });
+  });
+
+  it("never moves a caption closer to the edge than it already is", async () => {
+    await draw({ controlsInset: { top: 10, bottom: 10 } });
+    expect(styleOf("subtitle-container").bottom).toBe(50);
+  });
+
+  it("draws the generating line above the seek bar too", async () => {
+    mockCue.mockImplementation(() => null);
+    const url = "https://example.test/api/captions/track/tv/Show/en/01/04";
+    act(() =>
+      useCaptionGenerationStore.setState({
+        byUrl: { [url]: { status: "generating", progressPct: 0.1 } },
+        retries: {},
+      }),
+    );
+    mockLoad.mockImplementationOnce(() => new Promise(() => {}));
+    await draw({
+      controlsInset: CONTROLS,
+      captionURLs: {
+        Generated: { srcLang: "en", url, sourceServerId: "default" },
+      },
+      selectedCaptionLanguage: "Generated",
+    });
+    expect(
+      renderer.root.findAllByProps({ testID: "subtitle-status" }),
+    ).not.toHaveLength(0);
+    expect(styleOf("subtitle-container").bottom).toBe(147);
+    act(() => useCaptionGenerationStore.setState({ byUrl: {}, retries: {} }));
+  });
+
+  it("draws nothing when told there is no place for it, and still loads the track", async () => {
+    mockLoad.mockClear();
+    const url = "https://example.test/hidden.vtt";
+    await draw({
+      hidden: true,
+      captionURLs: {
+        English: { srcLang: "en", url, sourceServerId: "default" },
+      },
+    });
+    expect(styleOf("subtitle-container")).toBeNull();
+    expect(mockLoad).toHaveBeenCalledWith(url, expect.anything());
+  });
+});
