@@ -13,6 +13,7 @@ import {
   Animated,
   Modal,
   TVFocusGuideView,
+  type LayoutChangeEvent,
 } from "react-native";
 import Reanimated, {
   interpolate,
@@ -46,8 +47,12 @@ import {
 import { useDimensions } from "@/src/hooks/useDimensions";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
 import { pickDefaultCaptionLabel } from "@/src/utils/autoCaptions";
+import { TV_INFO_GAP, tvCaptionPlacement } from "@/src/utils/captionPlacement";
 import { QualityTierId, QualityTierOption } from "@/src/utils/qualityTiers";
 import { describeStreamTier } from "@/src/utils/streamUrls";
+
+// How long the controls take to fade in or out.
+const CONTROLS_FADE_MS = 300;
 
 interface StandaloneVideoControlsProps {
   player: VideoPlayer; // expo-video player instance
@@ -379,8 +384,13 @@ const StandaloneVideoControls = memo(
     const logoAnimDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(
       null,
     );
+    // Whether the episode list is open, as the carousel last reported it:
+    // true from the frame it takes its full height to the frame it gives it
+    // back. Not debounced like the logo: the layout changes with it.
+    const [carouselExpanded, setCarouselExpanded] = useState(false);
     const handleCarouselExpandedChange = useCallback(
       (expanded: boolean) => {
+        setCarouselExpanded(expanded);
         const nextTarget = expanded ? 1 : 0;
         if (logoAnimTargetRef.current === nextTarget) {
           // Target hasn't changed from the last committed value — drop any
@@ -413,6 +423,85 @@ const StandaloneVideoControls = memo(
         }
       };
     }, []);
+    // The controls show while the remote is in use or the video is paused.
+    const controlsVisible = isRemoteActive || !isPlaying;
+    // They fade out over CONTROLS_FADE_MS. Captions keep clear of them until
+    // they are gone, and move back only then.
+    const [controlsLingering, setControlsLingering] = useState(false);
+    useEffect(() => {
+      if (controlsVisible) {
+        setControlsLingering(true);
+        return;
+      }
+      const timer = setTimeout(
+        () => setControlsLingering(false),
+        CONTROLS_FADE_MS,
+      );
+      return () => clearTimeout(timer);
+    }, [controlsVisible]);
+
+    // A carousel that goes away while open never reports that it closed.
+    const hasEpisodeCarousel =
+      duration > 0 &&
+      videoInfo?.type === "tv" &&
+      !!episodes &&
+      episodes.length > 0;
+    useEffect(() => {
+      if (!hasEpisodeCarousel) setCarouselExpanded(false);
+    }, [hasEpisodeCarousel]);
+
+    // Where the controls are, for the captions to keep clear of them. All
+    // three are in dp from the top of the picture, which the overlay fills.
+    const [pictureHeight, setPictureHeight] = useState(0);
+    const [topBarBottom, setTopBarBottom] = useState(0);
+    const [infoBlockBottom, setInfoBlockBottom] = useState(0);
+    const handlePictureLayout = useCallback((event: LayoutChangeEvent) => {
+      setPictureHeight(Math.round(event.nativeEvent.layout.height));
+    }, []);
+    const handleTopBarLayout = useCallback((event: LayoutChangeEvent) => {
+      const { y, height } = event.nativeEvent.layout;
+      setTopBarBottom(Math.round(y + height));
+    }, []);
+    // Measured only with the episode list closed. No caption is drawn while
+    // it is open, and the last closed measurement is then already right on
+    // the frame the list closes: taking the open one would draw that frame's
+    // caption where the seek bar was, 170 dp too high.
+    const carouselExpandedRef = useRef(carouselExpanded);
+    carouselExpandedRef.current = carouselExpanded;
+    const handleInfoBlockLayout = useCallback((event: LayoutChangeEvent) => {
+      if (carouselExpandedRef.current) return;
+      const { y, height } = event.nativeEvent.layout;
+      setInfoBlockBottom(Math.round(y + height));
+    }, []);
+
+    // Captions are drawn above the seek bar while the controls show, and a
+    // viewer with captions on gets the room for them (see captionPlacement).
+    // Only as the full-screen overlay: the measurements are the picture's.
+    const captionPlacement = useMemo(
+      () =>
+        tvCaptionPlacement({
+          captionsOn:
+            overlayMode && typeof selectedCaptionLanguage === "string",
+          controlsOnScreen:
+            overlayMode && (controlsVisible || controlsLingering),
+          episodesExpanded: carouselExpanded,
+          pictureHeight,
+          topBarBottom,
+          infoBlockBottom,
+        }),
+      [
+        overlayMode,
+        selectedCaptionLanguage,
+        controlsVisible,
+        controlsLingering,
+        carouselExpanded,
+        pictureHeight,
+        topBarBottom,
+        infoBlockBottom,
+      ],
+    );
+    const logoLift = captionPlacement.logoLift;
+
     const animatedLogoStyle = useAnimatedStyle(() => {
       return {
         transform: [
@@ -429,8 +518,9 @@ const StandaloneVideoControls = memo(
             translateY: interpolate(
               carouselExpandedAnim.value,
               [0, 1],
-              // From top: 27% to top: 5%, in pixels.
-              [0, -window.height * 0.22],
+              // From top: 27% to top: 5%, in pixels. With captions on it
+              // starts higher, above the title that made room for them.
+              [-logoLift, -window.height * 0.22],
             ),
           },
         ],
@@ -452,10 +542,10 @@ const StandaloneVideoControls = memo(
     // instead of revealing a predictable overlay.
     const prevShouldShowRef = useRef(true);
     useEffect(() => {
-      const shouldShow = isRemoteActive || !isPlaying;
+      const shouldShow = controlsVisible;
       Animated.timing(fadeAnim, {
         toValue: shouldShow ? 1 : 0,
-        duration: 300,
+        duration: CONTROLS_FADE_MS,
         useNativeDriver: true,
       }).start();
 
@@ -480,7 +570,7 @@ const StandaloneVideoControls = memo(
         return () => cancelAnimationFrame(raf);
       }
       prevShouldShowRef.current = shouldShow;
-    }, [isRemoteActive, isPlaying, fadeAnim]);
+    }, [controlsVisible, fadeAnim]);
 
     // Deterministic INITIAL focus.
     //
@@ -680,7 +770,7 @@ const StandaloneVideoControls = memo(
       : styles.controls;
 
     return (
-      <View style={styles.flex1}>
+      <View style={styles.flex1} onLayout={handlePictureLayout}>
         <SubtitlePlayer
           player={player}
           captionURLs={videoInfo?.captionURLs}
@@ -688,6 +778,8 @@ const StandaloneVideoControls = memo(
           selectedSubtitleStyle={selectedSubtitleStyle}
           selectedSubtitleBackground={selectedSubtitleBackground}
           selectedSubtitleOpacity={subtitleOpacity}
+          controlsInset={captionPlacement.inset}
+          hidden={captionPlacement.hidden}
         />
         <Animated.View
           style={[
@@ -737,7 +829,7 @@ const StandaloneVideoControls = memo(
             style={styles.mainControlsContainer}
           >
             {/* 1. Top Section */}
-            <View style={styles.topSection}>
+            <View style={styles.topSection} onLayout={handleTopBarLayout}>
               <View style={styles.topLeftSection}>
                 {customButtons}
                 {onExitWatchMode && (
@@ -860,8 +952,16 @@ const StandaloneVideoControls = memo(
           </TVFocusGuideView> */}
             </View>
 
-            {/* 3. Bottom Info Section */}
-            <View style={styles.bottomSection}>
+            {/* 3. Bottom Info Section. Its bottom edge is where the seek bar
+                (or the "Switching episode" line) begins: captions are drawn
+                above it, in its padding, which is taller with captions on. */}
+            <View
+              style={[
+                styles.bottomSection,
+                { paddingBottom: captionPlacement.infoGap },
+              ]}
+              onLayout={handleInfoBlockLayout}
+            >
               {overlayMode && videoInfo && (
                 <View style={styles.videoInfoSection}>
                   {videoInfo.type === "tv" ||
@@ -1162,7 +1262,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "space-between",
-    paddingBottom: 40,
+    paddingBottom: TV_INFO_GAP,
     paddingHorizontal: 40,
     width: "100%",
   },
