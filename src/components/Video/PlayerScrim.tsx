@@ -20,6 +20,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
   PlayerScrimMode,
   SCRIM_GRADIENTS,
+  SCRIM_GRADIENT_OUT_MS,
   SCRIM_STRENGTH,
   ScrimGradient,
   ScrimStop,
@@ -27,11 +28,12 @@ import {
 
 const SCRIM_COLOR = "#000000";
 
-/** A gradient comes in over this long, the top one a little sooner. */
+/**
+ * A gradient comes in over this long, the top one a little sooner. How long
+ * it takes to go is SCRIM_GRADIENT_OUT_MS.
+ */
 const GRADIENT_IN_MS = 320;
 const TOP_GRADIENT_IN_MS = 280;
-/** And goes over this long. */
-const GRADIENT_OUT_MS = 350;
 /** The even dim deepens slowly and lifts at once, at a key press. */
 const DIM_IN_MS = 800;
 const DIM_OUT_MS = 180;
@@ -79,7 +81,7 @@ const useStrength = (target: number, inMs: number) => {
     shown.current = target;
     Animated.timing(value, {
       toValue: target,
-      duration: rising ? inMs : GRADIENT_OUT_MS,
+      duration: rising ? inMs : SCRIM_GRADIENT_OUT_MS,
       easing: rising ? Easing.out(Easing.cubic) : Easing.inOut(Easing.ease),
       useNativeDriver: true,
     }).start();

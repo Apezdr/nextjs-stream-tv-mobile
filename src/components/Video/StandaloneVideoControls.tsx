@@ -46,6 +46,7 @@ import {
 } from "@/src/hooks/useAudioTracks";
 import { useDimensions } from "@/src/hooks/useDimensions";
 import { usePauseDim, usePauseIdleStage } from "@/src/hooks/usePauseDim";
+import { useTitleLinger } from "@/src/hooks/useTitleLinger";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
 import {
   captionButtonLabel,
@@ -58,6 +59,7 @@ import {
   formatDeliveryBadge,
 } from "@/src/utils/playerPanel";
 import {
+  SCRIM_GRADIENT_OUT_MS,
   playerControlsVisible,
   playerScrimState,
 } from "@/src/utils/playerScrim";
@@ -429,6 +431,48 @@ const StandaloneVideoControls = memo(
       !!episodes &&
       episodes.length > 0;
 
+    // After a pause the title outlasts the controls: once the viewer has
+    // pressed play and the rest has gone, the logo and the episode's name
+    // stay where they are for a few seconds, then fade (useTitleLinger).
+    const titleLingering = useTitleLinger({
+      enabled:
+        overlayMode &&
+        !isEpisodeSwitching &&
+        !!(videoInfo?.logo || videoInfo?.title || videoInfo?.showTitle),
+      paused: pauseDimmed,
+      isPlaying,
+      controlsVisible,
+      panelOpen,
+    });
+    const titleVisible = controlsVisible || titleLingering;
+    // The title has its own fade for that. With the controls it comes and
+    // goes at their pace; left by itself it goes with the gradient behind
+    // it, which is slower.
+    const titleAnim = useRef(new Animated.Value(1)).current;
+    const wasTitleLingering = useRef(false);
+    // On screen, its fade out included: top captions keep below it.
+    const [titleOnScreen, setTitleOnScreen] = useState(true);
+    useEffect(() => {
+      const lingered = wasTitleLingering.current;
+      wasTitleLingering.current = titleLingering;
+      const duration = titleVisible
+        ? CONTROLS_FADE_IN_MS
+        : lingered
+          ? SCRIM_GRADIENT_OUT_MS
+          : CONTROLS_FADE_OUT_MS;
+      Animated.timing(titleAnim, {
+        toValue: titleVisible ? 1 : 0,
+        duration,
+        useNativeDriver: true,
+      }).start();
+      if (titleVisible) {
+        setTitleOnScreen(true);
+        return;
+      }
+      const timer = setTimeout(() => setTitleOnScreen(false), duration);
+      return () => clearTimeout(timer);
+    }, [titleVisible, titleLingering, titleAnim]);
+
     // What is drawn over the picture for the controls to be read against,
     // and how far a paused picture is dimmed (src/utils/playerScrim.ts).
     const [episodesOpen, setEpisodesOpen] = useState(false);
@@ -438,6 +482,7 @@ const StandaloneVideoControls = memo(
       episodesOpen: episodesOpen && hasEpisodeCarousel,
       paused: pauseDimmed,
       idleStage,
+      titleLingering,
     });
 
     // Where the controls are, for the captions to keep clear of them. All
@@ -466,6 +511,7 @@ const StandaloneVideoControls = memo(
         overlayMode
           ? tvCaptionPlacement({
               controlsOnScreen: controlsVisible || controlsLingering,
+              titleOnScreen,
               panelInset: panelOpen ? PLAYER_PANEL_INSET : 0,
               pictureHeight,
               topBarBottom,
@@ -476,6 +522,7 @@ const StandaloneVideoControls = memo(
         overlayMode,
         controlsVisible,
         controlsLingering,
+        titleOnScreen,
         panelOpen,
         pictureHeight,
         topBarBottom,
@@ -861,15 +908,9 @@ const StandaloneVideoControls = memo(
           selectedSubtitleOpacity={subtitleOpacity}
           controlsInset={captionInset}
         />
-        <Animated.View
-          style={[
-            controlsContainerStyle,
-            {
-              opacity: fadeAnim,
-              maxWidth: window.width,
-            },
-          ]}
-        >
+        {/* The parts fade, not the whole: the title can stay after the
+            rest has gone (useTitleLinger). */}
+        <View style={[controlsContainerStyle, { maxWidth: window.width }]}>
           {/* Main Focus Guide for all controls. `destinations` directs initial
               focus to the SeekBar without the dynamic `hasTVPreferredFocus`
               toggle anti-pattern. */}
@@ -889,23 +930,28 @@ const StandaloneVideoControls = memo(
                 the viewer had not seen yet, one OK away from leaving. */}
             <View style={styles.topBar} onLayout={handleTopBarLayout}>
               {onExitWatchMode ? (
-                <TVFocusGuideView
-                  trapFocusLeft
-                  trapFocusRight
-                  trapFocusUp
-                  style={styles.backGuide}
-                >
-                  <PlayerButton
-                    icon="arrow-back"
-                    label="Back"
-                    onPress={onExitWatchMode}
-                    focusable={controlsVisible}
-                    accessibilityLabel="Back"
-                    testID="player-button-back"
-                  />
-                </TVFocusGuideView>
+                <Animated.View style={{ opacity: fadeAnim }}>
+                  <TVFocusGuideView
+                    trapFocusLeft
+                    trapFocusRight
+                    trapFocusUp
+                    style={styles.backGuide}
+                  >
+                    <PlayerButton
+                      icon="arrow-back"
+                      label="Back"
+                      onPress={onExitWatchMode}
+                      focusable={controlsVisible}
+                      accessibilityLabel="Back"
+                      testID="player-button-back"
+                    />
+                  </TVFocusGuideView>
+                </Animated.View>
               ) : null}
-              <View style={styles.titleGroup}>
+              <Animated.View
+                style={[styles.titleGroup, { opacity: titleAnim }]}
+                testID="player-title"
+              >
                 {overlayMode && videoInfo?.logo ? (
                   <Image
                     source={{ uri: videoInfo.logo }}
@@ -927,14 +973,16 @@ const StandaloneVideoControls = memo(
                     </Text>
                   </>
                 ) : null}
-              </View>
+              </Animated.View>
               {/* Delivery-tier badge from direct.json — the §5 "re-light
                   the Dolby Vision badge" surface. Facts only, not a
                   control; never derived from client probing. */}
               {deliveryBadge ? (
-                <View style={styles.qualityBadge}>
+                <Animated.View
+                  style={[styles.qualityBadge, { opacity: fadeAnim }]}
+                >
                   <Text style={styles.qualityBadgeText}>{deliveryBadge}</Text>
-                </View>
+                </Animated.View>
               ) : null}
             </View>
 
@@ -943,7 +991,12 @@ const StandaloneVideoControls = memo(
 
             {/* Episode Switching Indicator */}
             {isEpisodeSwitching && (
-              <View style={styles.episodeSwitchingIndicator}>
+              <Animated.View
+                style={[
+                  styles.episodeSwitchingIndicator,
+                  { opacity: fadeAnim },
+                ]}
+              >
                 <View style={styles.episodeSwitchingContent}>
                   <Text style={styles.episodeSwitchingText}>
                     Switching episode...
@@ -960,13 +1013,13 @@ const StandaloneVideoControls = memo(
                     />
                   </View>
                 </View>
-              </View>
+              </Animated.View>
             )}
 
             {/* 3. Seek Bar Section - Always show, even during loading. Its
                 top edge is what a caption is drawn above. */}
-            <View
-              style={styles.seekBarSection}
+            <Animated.View
+              style={[styles.seekBarSection, { opacity: fadeAnim }]}
               onLayout={handleSeekSectionLayout}
             >
               <SeekBar
@@ -1091,9 +1144,9 @@ const StandaloneVideoControls = memo(
                   </Pressable>
                 </View>
               )}
-            </View>
+            </Animated.View>
           </TVFocusGuideView>
-        </Animated.View>
+        </View>
 
         <PlayerSettingsPanel
           openTab={panelTab}

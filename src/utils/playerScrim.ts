@@ -21,6 +21,8 @@ export type PlayerScrimMode =
   | "episodes"
   /** The settings panel, at the right. */
   | "settings"
+  /** The title alone, staying a moment after the controls (useTitleLinger). */
+  | "title"
   /** A pause left alone until the controls went away. */
   | "idle";
 
@@ -43,6 +45,7 @@ const MODE_DIM: Record<PlayerScrimMode, number> = {
   controls: 0.05,
   episodes: 0.1,
   settings: 0.1,
+  title: 0,
   idle: 0,
 };
 /** And once it is paused, whatever shows. */
@@ -56,6 +59,8 @@ export interface PlayerScrimInput {
   /** The video is paused (usePauseDim: not loading, seeking or rebuffering). */
   paused: boolean;
   idleStage: PauseIdleStage;
+  /** The title has stayed after the controls went (useTitleLinger). */
+  titleLingering?: boolean;
 }
 
 export interface PlayerScrimState {
@@ -70,6 +75,7 @@ export function playerScrimState({
   episodesOpen,
   paused,
   idleStage,
+  titleLingering = false,
 }: PlayerScrimInput): PlayerScrimState {
   const mode: PlayerScrimMode = panelOpen
     ? "settings"
@@ -77,9 +83,11 @@ export function playerScrimState({
       ? episodesOpen
         ? "episodes"
         : "controls"
-      : paused && idleStage >= PAUSE_IDLE_HIDES_CONTROLS
-        ? "idle"
-        : "hidden";
+      : titleLingering
+        ? "title"
+        : paused && idleStage >= PAUSE_IDLE_HIDES_CONTROLS
+          ? "idle"
+          : "hidden";
   if (!paused) return { mode, dim: MODE_DIM[mode] };
   return {
     mode,
@@ -164,6 +172,12 @@ export const SCRIM_GRADIENTS = {
 
 export type ScrimGradient = keyof typeof SCRIM_GRADIENTS;
 
+/**
+ * How long a gradient takes to go. The title that stayed after the controls
+ * fades over the same time, so the two leave together.
+ */
+export const SCRIM_GRADIENT_OUT_MS = 350;
+
 /** How strongly each gradient is drawn in each mode: 0 is not at all. */
 export const SCRIM_STRENGTH: Record<
   PlayerScrimMode,
@@ -175,5 +189,8 @@ export const SCRIM_STRENGTH: Record<
   episodes: { top: 0.57, bottom: 0, episodes: 1, right: 0 },
   // A bottom of 20% in place of 95%: the captions are still down there.
   settings: { top: 0, bottom: 0.21, episodes: 0, right: 1 },
+  // The top gradient as the controls have it: the title is read against it,
+  // and it does not move as the rest goes.
+  title: { top: 1, bottom: 0, episodes: 0, right: 0 },
   idle: { top: 0, bottom: 0, episodes: 0, right: 0 },
 };

@@ -11,6 +11,10 @@
  * there is always room: the seek bar moves up when the episode list opens,
  * and the caption moves with it.
  *
+ * After a pause the title stays a few seconds longer than the controls
+ * (useTitleLinger). A caption anchored to the top keeps below it for that
+ * time; one at the bottom is already back where it belongs.
+ *
  * While the settings panel is open the controls are away and the panel
  * covers the right of the picture. A caption is then centred in what is
  * left of the picture, at its usual height, so a change made in the panel
@@ -34,6 +38,11 @@ export interface TvCaptionPlacementInput {
   /** The controls are showing, or still fading out. */
   controlsOnScreen: boolean;
   /**
+   * The title row is showing, or still fading out. It outlasts the controls
+   * after a pause. Left out, it is taken to go with the controls.
+   */
+  titleOnScreen?: boolean;
+  /**
    * The room the settings panel takes at the right of the picture, its
    * margin included. 0 while it is closed.
    */
@@ -51,6 +60,7 @@ export interface TvCaptionPlacementInput {
  */
 export function tvCaptionPlacement({
   controlsOnScreen,
+  titleOnScreen = controlsOnScreen,
   panelInset,
   pictureHeight,
   topBarBottom,
@@ -60,9 +70,10 @@ export function tvCaptionPlacement({
   // The controls take a moment to fade as the panel opens: until they are
   // gone the caption stays above them, already moved to the left.
   const beside = controlsOnScreen && measured;
-  const top = beside ? topBarBottom : 0;
+  const top =
+    (controlsOnScreen || titleOnScreen) && measured ? topBarBottom : 0;
   const bottom = beside ? pictureHeight - seekBarTop : 0;
 
   if (panelInset > 0) return { top, bottom, right: panelInset };
-  return beside ? { top, bottom } : null;
+  return top > 0 || bottom > 0 ? { top, bottom } : null;
 }

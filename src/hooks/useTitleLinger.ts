@@ -1,0 +1,72 @@
+// After a pause, the TV player's title outlasts its controls: when the
+// viewer presses play, the controls go as they always do and the title (the
+// logo and, for an episode, its name) stays where it is a few seconds more,
+// then fades by itself.
+//
+// It follows a resume and nothing else. The player also stops and starts
+// "playing" around a skip and a rebuffer, and the controls come and go at
+// every key press: after those the title leaves with the controls. `paused`
+// is usePauseDim's answer, which already tells a pause from the rest.
+import { useEffect, useRef, useState } from "react";
+
+/** How long the title stays after the controls have gone. */
+export const TITLE_LINGER_MS = 4000;
+
+export interface TitleLingerInput {
+  /** There is a title, and the player is in a state to keep showing it. */
+  enabled: boolean;
+  /** The video is paused (usePauseDim). */
+  paused: boolean;
+  isPlaying: boolean;
+  controlsVisible: boolean;
+  /** The settings panel is open: the controls are away, and so is the title. */
+  panelOpen: boolean;
+}
+
+/**
+ * `waiting`: the viewer has pressed play and the controls are still up.
+ * `lingering`: the controls have gone and the title has stayed.
+ */
+type Phase = "off" | "waiting" | "lingering";
+
+/** True while the title is to stay on screen without the controls. */
+export function useTitleLinger({
+  enabled,
+  paused,
+  isPlaying,
+  controlsVisible,
+  panelOpen,
+}: TitleLingerInput): boolean {
+  const [phase, setPhase] = useState<Phase>("off");
+  const wasPaused = useRef(paused);
+
+  useEffect(() => {
+    const resumed = wasPaused.current && !paused && isPlaying;
+    wasPaused.current = paused;
+    if (paused || panelOpen || !enabled) {
+      setPhase("off");
+    } else if (resumed) {
+      setPhase("waiting");
+    }
+  }, [paused, isPlaying, panelOpen, enabled]);
+
+  // A key press while the controls are still up only postpones it. One made
+  // while the title lingers ends it: the controls that key brought up carry
+  // the title, and it leaves with them.
+  useEffect(() => {
+    if (phase === "waiting" && !controlsVisible) setPhase("lingering");
+    else if (phase === "lingering" && controlsVisible) setPhase("off");
+  }, [phase, controlsVisible]);
+
+  useEffect(() => {
+    if (phase !== "lingering") return;
+    const timer = setTimeout(() => setPhase("off"), TITLE_LINGER_MS);
+    return () => clearTimeout(timer);
+  }, [phase]);
+
+  // Read in the render the controls go in, while the phase is still
+  // `waiting`: the title must not dip for a frame on its way to lingering.
+  return (
+    phase !== "off" && enabled && !paused && !panelOpen && !controlsVisible
+  );
+}

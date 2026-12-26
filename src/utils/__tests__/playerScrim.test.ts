@@ -76,6 +76,24 @@ describe("playerScrimState", () => {
     });
   });
 
+  it("keeps the top gradient behind a title that has stayed after the controls", () => {
+    expect(state({ titleLingering: true })).toEqual({ mode: "title", dim: 0 });
+    // As the controls have it at the top, and nothing anywhere else.
+    expect(SCRIM_STRENGTH.title).toEqual({
+      top: SCRIM_STRENGTH.controls.top,
+      bottom: 0,
+      episodes: 0,
+      right: 0,
+    });
+    // The controls and the panel have their own, whatever the title does.
+    expect(state({ titleLingering: true, controlsVisible: true }).mode).toBe(
+      "controls",
+    );
+    expect(state({ titleLingering: true, panelOpen: true }).mode).toBe(
+      "settings",
+    );
+  });
+
   it("ignores a stage left over from a pause that has ended", () => {
     expect(state({ paused: false, idleStage: 3 })).toEqual({
       mode: "hidden",

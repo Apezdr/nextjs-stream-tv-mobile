@@ -39,6 +39,31 @@ describe("tvCaptionPlacement", () => {
     expect(place({ seekBarTop: 0 })).toBeNull();
   });
 
+  describe("while the title stays after the controls", () => {
+    it("keeps a top caption below the title row and lets a bottom one back down", () => {
+      expect(place({ controlsOnScreen: false, titleOnScreen: true })).toEqual({
+        top: 60,
+        bottom: 0,
+      });
+    });
+
+    it("leaves a caption where it is once the title has gone too", () => {
+      expect(
+        place({ controlsOnScreen: false, titleOnScreen: false }),
+      ).toBeNull();
+    });
+
+    it("does not move a caption before the controls have been measured", () => {
+      expect(
+        place({
+          controlsOnScreen: false,
+          titleOnScreen: true,
+          pictureHeight: 0,
+        }),
+      ).toBeNull();
+    });
+  });
+
   describe("with the settings panel open", () => {
     it("centres a caption in the picture left of the panel, at its usual height", () => {
       // The controls are off the screen while the panel is open.
