@@ -44,6 +44,12 @@ import {
   useAudioTracks,
 } from "@/src/hooks/useAudioTracks";
 import { useDimensions } from "@/src/hooks/useDimensions";
+import {
+  PAUSE_DIM_IN_MS,
+  PAUSE_DIM_OPACITY,
+  PAUSE_DIM_OUT_MS,
+  usePauseDim,
+} from "@/src/hooks/usePauseDim";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
 import {
   captionButtonLabel,
@@ -56,6 +62,7 @@ import { describeStreamTier } from "@/src/utils/streamUrls";
 
 // How long the controls take to fade in or out.
 const CONTROLS_FADE_MS = 300;
+const PAUSE_DIM_COLOR = "#000000";
 
 interface StandaloneVideoControlsProps {
   player: VideoPlayer; // expo-video player instance
@@ -399,6 +406,18 @@ const StandaloneVideoControls = memo(
       );
       return () => clearTimeout(timer);
     }, [controlsVisible]);
+
+    // A paused picture is darkened, under the captions, the controls and
+    // the settings panel alike (see usePauseDim for what counts as paused).
+    const pauseDimmed = usePauseDim({ isPlaying, status, isEpisodeSwitching });
+    const pauseDimAnim = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+      Animated.timing(pauseDimAnim, {
+        toValue: pauseDimmed ? PAUSE_DIM_OPACITY : 0,
+        duration: pauseDimmed ? PAUSE_DIM_IN_MS : PAUSE_DIM_OUT_MS,
+        useNativeDriver: true,
+      }).start();
+    }, [pauseDimmed, pauseDimAnim]);
 
     const hasEpisodeCarousel =
       duration > 0 &&
@@ -814,6 +833,13 @@ const StandaloneVideoControls = memo(
 
     return (
       <View style={styles.flex1} onLayout={handlePictureLayout}>
+        {overlayMode ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.pauseDim, { opacity: pauseDimAnim }]}
+            testID="player-pause-dim"
+          />
+        ) : null}
         <SubtitlePlayer
           player={player}
           captionURLs={videoInfo?.captionURLs}
@@ -1193,6 +1219,16 @@ const styles = StyleSheet.create({
     flexDirection: "column",
     left: 0,
     marginTop: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
+
+  // Under the captions and the controls: see usePauseDim.
+  pauseDim: {
+    backgroundColor: PAUSE_DIM_COLOR,
+    bottom: 0,
+    left: 0,
     position: "absolute",
     right: 0,
     top: 0,
