@@ -564,7 +564,7 @@ const styles = StyleSheet.create({
     borderColor: "transparent",
     borderRadius: 8,
     borderWidth: 2,
-    marginBottom: 25,
+    marginBottom: 6,
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
