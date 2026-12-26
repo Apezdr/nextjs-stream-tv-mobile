@@ -50,6 +50,7 @@ import {
   usePauseIdleStage,
   usePauseResume,
 } from "@/src/hooks/usePauseDim";
+import { usePlayerOpening } from "@/src/hooks/usePlayerOpening";
 import { useTitleLinger } from "@/src/hooks/useTitleLinger";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
 import {
@@ -166,6 +167,7 @@ const StandaloneVideoControls = memo(
       // isUserInteracting,
       resetActivityTimer,
       settleActivity,
+      clearActivity,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,
@@ -399,14 +401,30 @@ const StandaloneVideoControls = memo(
       }
     }, [status, isEpisodeSwitching, duration]);
 
-    // Create animated value for opacity
-    const fadeAnim = useRef(new Animated.Value(1)).current;
+    // The key press that opened this screen still counts as remote activity
+    // for a few seconds. It was not meant for these controls, so it is
+    // forgotten as they appear: they come up only for a key pressed here.
+    // Until the provider has caught up, its answer is not taken.
+    const [entryActivity, setEntryActivity] = useState(overlayMode);
+    useEffect(() => {
+      if (!overlayMode) return;
+      clearActivity();
+      setEntryActivity(false);
+    }, [overlayMode, clearActivity]);
+    const remoteActive = isRemoteActive && !entryActivity;
+
+    // A title that has just been opened is not paused: it is loading. The
+    // controls stay away and the title is the introduction (see
+    // usePlayerOpening, and useTitleLinger below).
+    const opening =
+      usePlayerOpening({ isPlaying, status, isEpisodeSwitching }) &&
+      overlayMode;
 
     // What counts as paused is in usePauseDim: not loading, a skip or a
     // rebuffer. A pause left alone goes through stages, and at the last the
     // controls are put away with the picture almost dark.
     const pauseDimmed = usePauseDim({ isPlaying, status, isEpisodeSwitching });
-    const idleStage = usePauseIdleStage(pauseDimmed, isRemoteActive);
+    const idleStage = usePauseIdleStage(pauseDimmed, remoteActive);
     // Pressing play is the end of what the remote was picked up for: the
     // controls go about a second later, not after the usual five. Another
     // key press in that second keeps them, as any key press does.
@@ -418,10 +436,18 @@ const StandaloneVideoControls = memo(
     // and make way for the settings panel while it is open.
     const controlsVisible = playerControlsVisible({
       panelOpen,
-      isRemoteActive,
+      isRemoteActive: remoteActive,
       isPlaying,
       idleStage,
+      opening,
     });
+    // Their opacity. It starts where they start: a title being opened must
+    // not flash them before the first effect has run.
+    const fadeAnimRef = useRef<Animated.Value | null>(null);
+    if (fadeAnimRef.current === null) {
+      fadeAnimRef.current = new Animated.Value(controlsVisible ? 1 : 0);
+    }
+    const fadeAnim = fadeAnimRef.current;
     // They fade out over CONTROLS_FADE_OUT_MS. Captions keep clear of them until
     // they are gone, and move back only then.
     const [controlsLingering, setControlsLingering] = useState(false);
@@ -443,9 +469,12 @@ const StandaloneVideoControls = memo(
       !!episodes &&
       episodes.length > 0;
 
-    // After a pause the title outlasts the controls: once the viewer has
+    // The title is on screen without the controls at two moments
+    // (useTitleLinger). After a pause it outlasts them: once the viewer has
     // pressed play and the rest has gone, the logo and the episode's name
-    // stay where they are for a few seconds, then fade (useTitleLinger).
+    // stay where they are for a few seconds, then fade. And a title that is
+    // being opened shows them alone, as its introduction, until the video
+    // has played for those same few seconds.
     const titleLingering = useTitleLinger({
       enabled:
         overlayMode &&
@@ -455,15 +484,22 @@ const StandaloneVideoControls = memo(
       isPlaying,
       controlsVisible,
       panelOpen,
+      opening,
     });
     const titleVisible = controlsVisible || titleLingering;
     // The title has its own fade for that. With the controls it comes and
     // goes at their pace; left by itself it goes with the gradient behind
-    // it, which is slower.
-    const titleAnim = useRef(new Animated.Value(1)).current;
+    // it, which is slower. As an introduction it fades in.
+    const titleAnimRef = useRef<Animated.Value | null>(null);
+    if (titleAnimRef.current === null) {
+      titleAnimRef.current = new Animated.Value(
+        titleVisible && !opening ? 1 : 0,
+      );
+    }
+    const titleAnim = titleAnimRef.current;
     const wasTitleLingering = useRef(false);
     // On screen, its fade out included: top captions keep below it.
-    const [titleOnScreen, setTitleOnScreen] = useState(true);
+    const [titleOnScreen, setTitleOnScreen] = useState(titleVisible);
     useEffect(() => {
       const lingered = wasTitleLingering.current;
       wasTitleLingering.current = titleLingering;

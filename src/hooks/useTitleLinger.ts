@@ -1,16 +1,25 @@
-// After a pause, the TV player's title outlasts its controls: when the
-// viewer presses play, the controls go as they always do and the title (the
-// logo and, for an episode, its name) stays where it is a few seconds more,
-// then fades by itself.
+// The TV player's title (the logo and, for an episode, its name) is on
+// screen without the controls at two moments.
 //
-// It follows a resume and nothing else. The player also stops and starts
-// "playing" around a skip and a rebuffer, and the controls come and go at
-// every key press: after those the title leaves with the controls. `paused`
-// is usePauseDim's answer, which already tells a pause from the rest.
+// After a pause it outlasts them: when the viewer presses play, the controls
+// go and the title stays where it is a few seconds more, then fades by
+// itself.
+//
+// When a title is opened it is the introduction: it shows by itself while
+// the video loads (usePlayerOpening keeps the controls away) and stays those
+// same few seconds once the video plays.
+//
+// Nothing else does it. The player also stops and starts "playing" around a
+// skip and a rebuffer, and the controls come and go at every key press:
+// after those the title leaves with the controls. `paused` is usePauseDim's
+// answer, which already tells a pause from the rest.
 import { useEffect, useRef, useState } from "react";
 
-/** How long the title stays after the controls have gone. */
-export const TITLE_LINGER_MS = 4000;
+/**
+ * How long the title stays after the controls have gone, or after a title
+ * that was opened has started to play.
+ */
+export const TITLE_LINGER_MS = 2950;
 
 export interface TitleLingerInput {
   /** There is a title, and the player is in a state to keep showing it. */
@@ -21,11 +30,15 @@ export interface TitleLingerInput {
   controlsVisible: boolean;
   /** The settings panel is open: the controls are away, and so is the title. */
   panelOpen: boolean;
+  /** The title has not played yet (usePlayerOpening). */
+  opening?: boolean;
 }
 
 /**
- * `waiting`: the viewer has pressed play and the controls are still up.
- * `lingering`: the controls have gone and the title has stayed.
+ * `waiting`: the video has started (the viewer pressed play, or a title
+ * that was opened plays for the first time) and the controls are still up.
+ * `lingering`: the controls have gone, or never showed, and the title has
+ * stayed.
  */
 type Phase = "off" | "waiting" | "lingering";
 
@@ -36,16 +49,22 @@ export function useTitleLinger({
   isPlaying,
   controlsVisible,
   panelOpen,
+  opening = false,
 }: TitleLingerInput): boolean {
   const [phase, setPhase] = useState<Phase>("off");
   const wasPaused = useRef(paused);
+  const hasPlayed = useRef(isPlaying);
 
   useEffect(() => {
     const resumed = wasPaused.current && !paused && isPlaying;
+    // Counted only once there is a title to show: an episode switch can
+    // start the video before it is over.
+    const firstPlay = !hasPlayed.current && isPlaying && enabled;
     wasPaused.current = paused;
+    if (firstPlay) hasPlayed.current = true;
     if (paused || panelOpen || !enabled) {
       setPhase("off");
-    } else if (resumed) {
+    } else if (resumed || firstPlay) {
       setPhase("waiting");
     }
   }, [paused, isPlaying, panelOpen, enabled]);
@@ -67,6 +86,10 @@ export function useTitleLinger({
   // Read in the render the controls go in, while the phase is still
   // `waiting`: the title must not dip for a frame on its way to lingering.
   return (
-    phase !== "off" && enabled && !paused && !panelOpen && !controlsVisible
+    (opening || phase !== "off") &&
+    enabled &&
+    !paused &&
+    !panelOpen &&
+    !controlsVisible
   );
 }

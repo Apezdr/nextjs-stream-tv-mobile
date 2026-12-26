@@ -20,6 +20,12 @@ interface RemoteActivityContextType {
    * key press puts the usual wait back.
    */
   settleActivity: (delayMs: number) => void;
+  /**
+   * Forget the activity so far: the remote counts as quiet from now. For a
+   * screen that the last key press opened, and that must not take that
+   * press for interest in its own controls.
+   */
+  clearActivity: () => void;
   startContinuousActivity: () => void; // New: for hold/seek
   stopContinuousActivity: () => void; // New: when releasing
   registerPlayPauseHandler: (handler: () => void) => void;
@@ -119,6 +125,16 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
       activityTimerRef.current = null;
       setIsRemoteActive(false);
     }, delayMs);
+  }, []);
+
+  const clearActivity = useCallback(() => {
+    if (isUserInteractingRef.current) return;
+    if (activityTimerRef.current) {
+      clearTimeout(activityTimerRef.current);
+      activityTimerRef.current = null;
+    }
+    settledAtRef.current = 0;
+    setIsRemoteActive(false);
   }, []);
 
   // Start continuous activity (for holds/seeks)
@@ -269,6 +285,7 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
       isUserInteracting,
       resetActivityTimer,
       settleActivity,
+      clearActivity,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,
@@ -281,6 +298,7 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
       isUserInteracting,
       resetActivityTimer,
       settleActivity,
+      clearActivity,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,

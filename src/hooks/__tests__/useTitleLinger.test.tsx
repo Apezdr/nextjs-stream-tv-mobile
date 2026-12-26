@@ -1,5 +1,6 @@
-// After a pause the title outlasts the controls, and only after a pause:
-// the controls also come and go at every key press.
+// After a pause the title outlasts the controls, and a title that is being
+// opened shows it alone as its introduction. Nothing else does it: the
+// controls also come and go at every key press.
 import React from "react";
 import { ReactTestRenderer, act, create } from "react-test-renderer";
 
@@ -164,5 +165,82 @@ describe("useTitleLinger", () => {
     set({ ...RESUMED, enabled: false });
     set({ enabled: false });
     expect(lingering).toBe(false);
+  });
+
+  describe("when a title is opened", () => {
+    // Loading, the controls kept away (usePlayerOpening).
+    const OPENING = { isPlaying: false, opening: true };
+
+    it("shows the title alone while it loads, and for a few seconds once it plays", () => {
+      set(OPENING);
+      expect(lingering).toBe(true);
+      // However long the loading takes.
+      wait(TITLE_LINGER_MS * 3);
+      expect(lingering).toBe(true);
+      set({ opening: true });
+      set(WATCHING);
+      expect(lingering).toBe(true);
+      wait(TITLE_LINGER_MS - 1);
+      expect(lingering).toBe(true);
+      wait(1);
+      expect(lingering).toBe(false);
+    });
+
+    it("never drops the title between the loading and the playing", () => {
+      const seen: boolean[] = [];
+      function Recorder(props: TitleLingerInput) {
+        seen.push(useTitleLinger(props));
+        return null;
+      }
+      act(() => {
+        renderer = create(<Recorder {...WATCHING} {...OPENING} />);
+      });
+      act(() => renderer.update(<Recorder {...WATCHING} opening />));
+      act(() => renderer.update(<Recorder {...WATCHING} />));
+      expect(seen.length).toBeGreaterThan(2);
+      expect(seen).not.toContain(false);
+    });
+
+    it("leaves it to the controls when a key brings them up, then stays after them", () => {
+      set({ ...OPENING, controlsVisible: true });
+      expect(lingering).toBe(false);
+      set({ controlsVisible: true });
+      expect(lingering).toBe(false);
+      set(WATCHING);
+      expect(lingering).toBe(true);
+      wait(TITLE_LINGER_MS);
+      expect(lingering).toBe(false);
+    });
+
+    it("still stays after a start so slow that the controls came up", () => {
+      set(OPENING);
+      // The opening gave up: the controls show their loading state.
+      set({ isPlaying: false, controlsVisible: true });
+      expect(lingering).toBe(false);
+      set(WATCHING);
+      expect(lingering).toBe(true);
+      wait(TITLE_LINGER_MS);
+      expect(lingering).toBe(false);
+    });
+
+    it("introduces the title once only: a rebuffer does not repeat it", () => {
+      set(OPENING);
+      set(WATCHING);
+      wait(TITLE_LINGER_MS);
+      set({ isPlaying: false, controlsVisible: true });
+      set(WATCHING);
+      expect(lingering).toBe(false);
+    });
+
+    it("waits for an episode switch to end before introducing the new title", () => {
+      // The new episode can start playing before the switch is over.
+      set({ isPlaying: false, enabled: false, controlsVisible: true });
+      set({ enabled: false });
+      expect(lingering).toBe(false);
+      set(WATCHING);
+      expect(lingering).toBe(true);
+      wait(TITLE_LINGER_MS);
+      expect(lingering).toBe(false);
+    });
   });
 });

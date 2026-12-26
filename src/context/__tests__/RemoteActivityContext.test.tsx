@@ -63,6 +63,31 @@ describe("RemoteActivityProvider", () => {
     expect(remote.isRemoteActive).toBe(false);
   });
 
+  describe("clearActivity", () => {
+    it("forgets the key press that opened a screen", () => {
+      press("select");
+      act(() => remote.clearActivity());
+      expect(remote.isRemoteActive).toBe(false);
+      // Nothing is left to fire later.
+      wait(USUAL_WAIT_MS);
+      expect(remote.isRemoteActive).toBe(false);
+    });
+
+    it("counts the next key press as usual", () => {
+      act(() => remote.clearActivity());
+      press("down");
+      expect(remote.isRemoteActive).toBe(true);
+      wait(USUAL_WAIT_MS);
+      expect(remote.isRemoteActive).toBe(false);
+    });
+
+    it("leaves a hold alone", () => {
+      act(() => remote.startContinuousActivity());
+      act(() => remote.clearActivity());
+      expect(remote.isRemoteActive).toBe(true);
+    });
+  });
+
   describe("settleActivity", () => {
     it("counts the remote as quiet after the short wait it is given", () => {
       press("select");

@@ -101,20 +101,34 @@ export function playerScrimState({
  */
 export const RESUME_CONTROLS_MS = 1000;
 
-/** Whether the controls show. A pause left alone long enough hides them. */
+/**
+ * A title being opened keeps its controls away for this long at most. One
+ * that has not started by then shows them, with their loading state.
+ */
+export const OPENING_CONTROLS_MS = 4000;
+
+/**
+ * Whether the controls show. A pause left alone long enough hides them, and
+ * a title that is still opening has not been paused: only a key press shows
+ * them then.
+ */
 export function playerControlsVisible({
   panelOpen,
   isRemoteActive,
   isPlaying,
   idleStage,
+  opening = false,
 }: {
   panelOpen: boolean;
   isRemoteActive: boolean;
   isPlaying: boolean;
   idleStage: PauseIdleStage;
+  /** The title has not played yet (usePlayerOpening). */
+  opening?: boolean;
 }): boolean {
   if (panelOpen) return false;
   if (isRemoteActive) return true;
+  if (opening) return false;
   return !isPlaying && idleStage < PAUSE_IDLE_HIDES_CONTROLS;
 }
 

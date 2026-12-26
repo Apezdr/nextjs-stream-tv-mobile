@@ -131,6 +131,22 @@ describe("playerControlsVisible", () => {
     expect(visible({ isPlaying: false, idleStage: 3 })).toBe(false);
   });
 
+  it("keeps them away from a title that is still opening, until a key is pressed", () => {
+    // Not playing yet, but nothing has been paused either.
+    expect(visible({ isPlaying: false, opening: true })).toBe(false);
+    expect(
+      visible({ isPlaying: false, opening: true, isRemoteActive: true }),
+    ).toBe(true);
+    expect(
+      visible({
+        isPlaying: false,
+        opening: true,
+        isRemoteActive: true,
+        panelOpen: true,
+      }),
+    ).toBe(false);
+  });
+
   it("brings them back at a key press", () => {
     expect(
       visible({ isPlaying: false, idleStage: 3, isRemoteActive: true }),
