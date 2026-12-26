@@ -11,7 +11,7 @@
 // paused either: it is opening, and its first frame can sit ready for as
 // long as the resume position takes to arrive.
 import type { VideoPlayerStatus } from "expo-video";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PAUSE_IDLE_STAGE_MS, PauseIdleStage } from "@/src/utils/playerScrim";
 
@@ -64,6 +64,27 @@ export function usePauseDim(input: PauseDimInput): boolean {
   }, [intent]);
 
   return dimmed;
+}
+
+/**
+ * Calls `onResume` when a pause ends with the video playing: the viewer
+ * pressed play. A pause that ends any other way (an episode switch, an
+ * error) is not a resume.
+ */
+export function usePauseResume(
+  paused: boolean,
+  isPlaying: boolean,
+  onResume: () => void,
+): void {
+  const wasPaused = useRef(paused);
+  const onResumeRef = useRef(onResume);
+  onResumeRef.current = onResume;
+
+  useEffect(() => {
+    const resumed = wasPaused.current && !paused && isPlaying;
+    wasPaused.current = paused;
+    if (resumed) onResumeRef.current();
+  }, [paused, isPlaying]);
 }
 
 /**

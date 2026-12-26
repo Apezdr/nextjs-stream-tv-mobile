@@ -95,6 +95,12 @@ export function playerScrimState({
   };
 }
 
+/**
+ * After a resume the controls go this soon, not after the remote's usual
+ * wait: the viewer pressed play to watch. Another key press keeps them.
+ */
+export const RESUME_CONTROLS_MS = 1000;
+
 /** Whether the controls show. A pause left alone long enough hides them. */
 export function playerControlsVisible({
   panelOpen,

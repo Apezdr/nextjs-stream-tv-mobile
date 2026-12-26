@@ -91,11 +91,8 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
     },
     ref: React.ForwardedRef<SeekBarRef>,
   ) => {
-    const {
-      resetActivityTimer,
-      startContinuousActivity,
-      stopContinuousActivity,
-    } = useRemoteActivity();
+    const { startContinuousActivity, stopContinuousActivity } =
+      useRemoteActivity();
     const [isFocused, setIsFocused] = useState(false);
     const pressableRef = useRef<View>(null);
 
@@ -283,7 +280,9 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
     // Handle TV remote events when focused
     useTVEventHandler((evt) => {
       if (!isFocused) return;
-      resetActivityTimer();
+      // The remote's activity is counted by RemoteActivityProvider, which
+      // hears every key: counting it here as well would undo the short wait
+      // it keeps after a resume (settleActivity).
 
       const { eventType, eventKeyAction } = evt;
 

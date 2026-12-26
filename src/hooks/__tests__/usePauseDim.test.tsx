@@ -9,6 +9,7 @@ import {
   pauseDimIntent,
   usePauseDim,
   usePauseIdleStage,
+  usePauseResume,
 } from "../usePauseDim";
 
 import { PAUSE_IDLE_STAGE_MS } from "@/src/utils/playerScrim";
@@ -233,5 +234,56 @@ describe("usePauseIdleStage", () => {
     expect(stage).toBe(3);
     render(false, false);
     expect(stage).toBe(0);
+  });
+});
+
+describe("usePauseResume", () => {
+  let renderer: ReactTestRenderer;
+  const onResume = jest.fn();
+
+  function Probe(props: { paused: boolean; isPlaying: boolean }) {
+    usePauseResume(props.paused, props.isPlaying, onResume);
+    return null;
+  }
+  const set = (paused: boolean, isPlaying: boolean) =>
+    act(() => {
+      const probe = <Probe paused={paused} isPlaying={isPlaying} />;
+      if (renderer) renderer.update(probe);
+      else renderer = create(probe);
+    });
+
+  beforeEach(() => {
+    onResume.mockClear();
+    renderer = undefined as unknown as ReactTestRenderer;
+  });
+  afterEach(() => {
+    act(() => renderer?.unmount());
+  });
+
+  it("reports the moment a pause ends with the video playing", () => {
+    set(false, true);
+    set(true, false);
+    expect(onResume).not.toHaveBeenCalled();
+    set(false, true);
+    expect(onResume).toHaveBeenCalledTimes(1);
+    // Once for each resume, not for each render after it.
+    set(false, true);
+    expect(onResume).toHaveBeenCalledTimes(1);
+  });
+
+  it("says nothing for a title that starts playing or stops for a rebuffer", () => {
+    set(false, false);
+    set(false, true);
+    set(false, false);
+    set(false, true);
+    expect(onResume).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when the pause ends without the video playing", () => {
+    // An episode switch or an error lifts the pause too.
+    set(true, false);
+    set(false, false);
+    set(false, true);
+    expect(onResume).not.toHaveBeenCalled();
   });
 });

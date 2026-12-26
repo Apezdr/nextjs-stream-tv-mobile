@@ -45,7 +45,11 @@ import {
   useAudioTracks,
 } from "@/src/hooks/useAudioTracks";
 import { useDimensions } from "@/src/hooks/useDimensions";
-import { usePauseDim, usePauseIdleStage } from "@/src/hooks/usePauseDim";
+import {
+  usePauseDim,
+  usePauseIdleStage,
+  usePauseResume,
+} from "@/src/hooks/usePauseDim";
 import { useTitleLinger } from "@/src/hooks/useTitleLinger";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
 import {
@@ -59,6 +63,7 @@ import {
   formatDeliveryBadge,
 } from "@/src/utils/playerPanel";
 import {
+  RESUME_CONTROLS_MS,
   SCRIM_GRADIENT_OUT_MS,
   playerControlsVisible,
   playerScrimState,
@@ -160,6 +165,7 @@ const StandaloneVideoControls = memo(
       isRemoteActive,
       // isUserInteracting,
       resetActivityTimer,
+      settleActivity,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,
@@ -401,6 +407,12 @@ const StandaloneVideoControls = memo(
     // controls are put away with the picture almost dark.
     const pauseDimmed = usePauseDim({ isPlaying, status, isEpisodeSwitching });
     const idleStage = usePauseIdleStage(pauseDimmed, isRemoteActive);
+    // Pressing play is the end of what the remote was picked up for: the
+    // controls go about a second later, not after the usual five. Another
+    // key press in that second keeps them, as any key press does.
+    usePauseResume(pauseDimmed, isPlaying, () =>
+      settleActivity(RESUME_CONTROLS_MS),
+    );
 
     // The controls show while the remote is in use or the video is paused,
     // and make way for the settings panel while it is open.
