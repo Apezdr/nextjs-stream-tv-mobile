@@ -305,7 +305,7 @@ const styles = StyleSheet.create({
     backgroundColor: PANEL_COLORS.divider,
     height: StyleSheet.hairlineWidth * 2,
     marginHorizontal: 12,
-    marginVertical: 6,
+    marginVertical: 4,
   },
   impliedTick: {
     opacity: 0.45,
@@ -340,16 +340,16 @@ const styles = StyleSheet.create({
     color: PANEL_COLORS.textSecondary,
     fontSize: 13,
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 4,
   },
   row: {
     alignItems: "center",
     backgroundColor: PANEL_COLORS.transparent,
     borderRadius: 8,
     flexDirection: "row",
-    minHeight: 40,
+    minHeight: 34,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 5,
   },
   rowFocused: {
     backgroundColor: PANEL_COLORS.focus,
@@ -367,7 +367,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
     paddingBottom: 2,
     paddingHorizontal: 12,
-    paddingTop: 10,
+    paddingTop: 8,
     textTransform: "uppercase",
   },
   trailing: {

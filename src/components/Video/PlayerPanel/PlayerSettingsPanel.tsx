@@ -470,25 +470,27 @@ const PlayerSettingsPanel = memo((props: PlayerSettingsPanelProps) => {
 PlayerSettingsPanel.displayName = "PlayerSettingsPanel";
 
 const styles = StyleSheet.create({
+  // The card sits at the top right and is as tall as what it holds, up to
+  // the height of the picture less the margins; past that its list scrolls.
+  // The header keeps its place as the tabs change; the bottom edge moves.
   backdrop: {
+    alignItems: "flex-end",
     backgroundColor: PANEL_COLORS.backdrop,
     flex: 1,
+    padding: PLAYER_PANEL_MARGIN,
   },
   body: {
-    flex: 1,
+    flexShrink: 1,
   },
   card: {
     backgroundColor: PANEL_COLORS.card,
     borderColor: PANEL_COLORS.cardBorder,
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: 1,
-    bottom: PLAYER_PANEL_MARGIN,
     flexDirection: "column-reverse",
+    maxHeight: "100%",
     overflow: "hidden",
-    paddingHorizontal: 8,
-    position: "absolute",
-    right: PLAYER_PANEL_MARGIN,
-    top: PLAYER_PANEL_MARGIN,
+    paddingHorizontal: 6,
     width: PLAYER_PANEL_WIDTH,
   },
   header: {
@@ -497,7 +499,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth * 2,
     flexDirection: "row",
     gap: 4,
-    height: 56,
+    height: 46,
     paddingHorizontal: 4,
   },
   hint: {
@@ -507,19 +509,19 @@ const styles = StyleSheet.create({
   },
   hintText: {
     color: PANEL_COLORS.textSecondary,
-    fontSize: 13,
+    fontSize: 12,
   },
   hints: {
     alignItems: "center",
     borderTopColor: PANEL_COLORS.divider,
     borderTopWidth: StyleSheet.hairlineWidth * 2,
     flexDirection: "row",
-    height: 44,
+    height: 32,
     justifyContent: "space-between",
     paddingHorizontal: 12,
   },
   list: {
-    paddingVertical: 8,
+    paddingVertical: 4,
   },
   okKey: {
     borderColor: PANEL_COLORS.textSecondary,
@@ -550,8 +552,8 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     flexDirection: "row",
     gap: 8,
-    height: 40,
-    paddingHorizontal: 12,
+    height: 34,
+    paddingHorizontal: 10,
   },
   tabFocused: {
     backgroundColor: PANEL_COLORS.focus,
@@ -570,7 +572,7 @@ const styles = StyleSheet.create({
   tabUnderline: {
     backgroundColor: PANEL_COLORS.applied,
     borderRadius: 2,
-    bottom: -8,
+    bottom: -6,
     height: 3,
     left: 6,
     position: "absolute",

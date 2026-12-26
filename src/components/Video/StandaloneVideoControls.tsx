@@ -79,6 +79,9 @@ interface StandaloneVideoControlsProps {
     backdropBlurhash?: string;
   };
   overlayMode?: boolean;
+  // Leaves the player, as the remote's Back button does: the Back button
+  // at the top left.
+  onExitWatchMode?: () => void;
   // Leaves the player for the title's page ("More details" in the panel).
   onInfoPress?: () => void;
   showCaptionControls?: boolean;
@@ -118,6 +121,7 @@ const StandaloneVideoControls = memo(
     player,
     videoInfo,
     overlayMode = false,
+    onExitWatchMode,
     onInfoPress,
     showCaptionControls = false,
     showAudioControls = false,
@@ -836,10 +840,33 @@ const StandaloneVideoControls = memo(
             destinations={focusDestinations}
             style={styles.mainControlsContainer}
           >
-            {/* 1. Title row: what is playing, and how it is being delivered.
-                Nothing here takes the focus. The remote's Back button leaves
-                the player; the rest is in the panel's Info tab. */}
+            {/* 1. Title row: the way out, what is playing, and how it is
+                being delivered. UP from the seek bar reaches Back, which
+                does what the remote's Back button does. LEFT, RIGHT and UP
+                stop there.
+
+                Back takes the focus only while the controls show. Hidden,
+                the focus is on the seek bar and a key press both shows the
+                controls and moves the focus: UP would land on a Back button
+                the viewer had not seen yet, one OK away from leaving. */}
             <View style={styles.topBar} onLayout={handleTopBarLayout}>
+              {onExitWatchMode ? (
+                <TVFocusGuideView
+                  trapFocusLeft
+                  trapFocusRight
+                  trapFocusUp
+                  style={styles.backGuide}
+                >
+                  <PlayerButton
+                    icon="arrow-back"
+                    label="Back"
+                    onPress={onExitWatchMode}
+                    focusable={controlsVisible}
+                    accessibilityLabel="Back"
+                    testID="player-button-back"
+                  />
+                </TVFocusGuideView>
+              ) : null}
               <View style={styles.titleGroup}>
                 {overlayMode && videoInfo?.logo ? (
                   <Image
@@ -1044,6 +1071,10 @@ const StandaloneVideoControls = memo(
 );
 
 const styles = StyleSheet.create({
+  backGuide: {
+    marginRight: 16,
+  },
+
   buttonRow: {
     alignItems: "center",
     flexDirection: "row",

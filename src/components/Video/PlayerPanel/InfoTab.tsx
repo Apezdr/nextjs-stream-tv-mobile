@@ -186,7 +186,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   titles: {
-    paddingBottom: 6,
+    paddingBottom: 4,
     paddingHorizontal: 12,
     paddingTop: 4,
   },

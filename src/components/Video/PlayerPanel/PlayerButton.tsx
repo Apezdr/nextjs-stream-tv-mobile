@@ -21,11 +21,20 @@ interface PlayerButtonProps {
   onPress: () => void;
   /** What the button is, for a screen reader: the label is only a value. */
   accessibilityLabel: string;
+  /** False to keep the remote's focus off it. On by default. */
+  focusable?: boolean;
   testID?: string;
 }
 
 const PlayerButton = memo(
-  ({ icon, label, onPress, accessibilityLabel, testID }: PlayerButtonProps) => (
+  ({
+    icon,
+    label,
+    onPress,
+    accessibilityLabel,
+    focusable = true,
+    testID,
+  }: PlayerButtonProps) => (
     <Pressable
       style={({ focused, pressed }) => [
         styles.button,
@@ -33,8 +42,8 @@ const PlayerButton = memo(
         pressed && styles.buttonPressed,
       ]}
       onPress={onPress}
-      focusable
-      isTVSelectable
+      focusable={focusable}
+      isTVSelectable={focusable}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       testID={testID}

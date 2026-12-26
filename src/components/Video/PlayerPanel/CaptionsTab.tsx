@@ -306,7 +306,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 3,
     justifyContent: "center",
-    minHeight: 36,
+    minHeight: 32,
   },
   opacityChoiceFocused: {
     backgroundColor: PANEL_COLORS.focus,
@@ -334,10 +334,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: PANEL_COLORS.divider,
     borderRadius: 8,
-    height: 60,
+    height: 48,
     justifyContent: "center",
     marginHorizontal: 4,
-    marginTop: 8,
+    marginTop: 6,
     overflow: "hidden",
   },
   sampleText: {
