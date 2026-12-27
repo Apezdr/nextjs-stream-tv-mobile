@@ -1,4 +1,5 @@
 // src/components/Video/StandaloneVideoControls.tsx
+import { Ionicons } from "@expo/vector-icons";
 import { useEvent } from "expo";
 import { Image } from "expo-image";
 import { useFocusEffect } from "expo-router";
@@ -1334,19 +1335,28 @@ const StandaloneVideoControls = memo(
                 </TVFocusGuideView>
               )}
 
-              {/* 5. DOWN from the buttons opens the episode overlay as well.
-                  This strip, in the space under the row, is what DOWN
-                  finds: it takes the focus only to hand it to the Episodes
-                  button and open the overlay (handleEpisodesShortcut). */}
+              {/* 5. DOWN from the buttons opens the episode overlay as well,
+                  and this marker under the row says so: without it nothing
+                  on the screen told the viewer that DOWN does anything
+                  here. It is also what DOWN finds: it takes the focus only
+                  to hand it to the Episodes button and open the overlay
+                  (handleEpisodesShortcut), so it is never seen in focus. */}
               {hasEpisodes && (
                 <Pressable
-                  style={styles.episodesShortcut}
+                  style={styles.episodesMarker}
                   onFocus={handleEpisodesShortcut}
                   focusable
                   isTVSelectable
                   accessible={false}
                   testID="player-episodes-shortcut"
-                />
+                >
+                  <Ionicons
+                    name="chevron-down"
+                    size={EPISODES_MARKER_ICON}
+                    color={EPISODES_MARKER_COLOR}
+                  />
+                  <Text style={styles.episodesMarkerText}>Episodes</Text>
+                </Pressable>
               )}
 
               {/* Episode switching error display */}
@@ -1400,6 +1410,13 @@ const StandaloneVideoControls = memo(
     );
   },
 );
+
+// The marker under the button row of a series: a chevron and "Episodes", in
+// the colour and weight of the seek bar's own hint.
+const EPISODES_MARKER_COLOR = "#CCCCCC";
+const EPISODES_MARKER_SHADOW = "rgba(0, 0, 0, 0.8)";
+const EPISODES_MARKER_HEIGHT = 18;
+const EPISODES_MARKER_ICON = 14;
 
 const styles = StyleSheet.create({
   backGuide: {
@@ -1462,13 +1479,24 @@ const styles = StyleSheet.create({
     textShadowRadius: 3,
   },
 
-  // In the space the button row keeps under itself: nothing moves for it.
-  episodesShortcut: {
-    bottom: 0,
-    height: 8,
-    left: 0,
-    position: "absolute",
-    right: 0,
+  // As wide as the row above, so DOWN from any button finds it.
+  episodesMarker: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 5,
+    height: EPISODES_MARKER_HEIGHT,
+    justifyContent: "center",
+    width: "100%",
+  },
+
+  episodesMarkerText: {
+    color: EPISODES_MARKER_COLOR,
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: EPISODES_MARKER_HEIGHT,
+    textShadowColor: EPISODES_MARKER_SHADOW,
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
 
   errorContainer: {

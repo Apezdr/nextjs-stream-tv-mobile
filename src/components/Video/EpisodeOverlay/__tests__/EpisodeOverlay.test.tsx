@@ -238,16 +238,35 @@ describe("EpisodeOverlay", () => {
       "1. Welcome to Widow's Bay!, watched",
     );
 
-    const width = (episodeNumber: number) => {
-      const [track] = marks(card(root, episodeNumber), "episode-card-progress");
-      return track?.findAllByType("View" as never)[1]?.props.style;
-    };
+    const width = (episodeNumber: number) =>
+      marks(card(root, episodeNumber), "episode-card-progress-done")[0]?.props
+        .style;
     expect(marks(card(root, 2), "episode-card-progress")).toHaveLength(1);
     expect(JSON.stringify(width(2))).toContain('"width":"25%"');
     // The playing episode is where the player is.
     expect(JSON.stringify(width(3))).toContain('"width":"40%"');
     expect(marks(card(root, 4), "episode-card-progress")).toHaveLength(0);
     expect(marks(card(root, 4), "episode-card-watched")).toHaveLength(0);
+  });
+
+  // A bar drawn straight on the picture was lost on water, sky and snow.
+  it("draws the bar on a plate of its own, not on the picture", () => {
+    const { root } = open();
+    const [plate] = marks(card(root, 2), "episode-card-progress");
+    const [done] = marks(card(root, 2), "episode-card-progress-done");
+    const rest = plate
+      .findAll((node) => typeof node.type === "string")
+      .find((node) => node !== plate && node !== done);
+    const colour = (node?: ReactTestInstance) =>
+      StyleSheet.flatten(node?.props.style).backgroundColor;
+
+    // Dark and close to solid behind; white for what was watched; the rest
+    // a third colour, so where the bar ends shows on a white picture too.
+    expect(colour(plate)).toMatch(/^rgba\(1\d, 1\d, 2\d, 0\.[89]\d*\)$/);
+    expect(colour(done)).toBe("#FFFFFF");
+    expect(colour(rest)).toBeDefined();
+    expect(colour(rest)).not.toBe(colour(done));
+    expect(colour(rest)).not.toBe(colour(plate));
   });
 
   it("loads only the pictures near the focus", () => {
