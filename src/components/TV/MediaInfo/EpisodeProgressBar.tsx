@@ -13,7 +13,7 @@ interface EpisodeProgressBarProps {
   duration: number; // Duration in milliseconds
   // When true, omit the playback/duration time label. The bar still renders
   // its progress fill, but the row stays tight (~8px tall instead of ~24px).
-  // Used by the EpisodeCarousel where vertical space is constrained.
+  // For a place where vertical space is constrained.
   compact?: boolean;
 }
 
@@ -78,9 +78,9 @@ const styles = StyleSheet.create({
   container: {
     marginTop: 4,
   },
-  // Used when the bar is rendered as an overlay (e.g. on the thumbnail bottom
-  // in EpisodeCarousel). Drops the marginTop so the bar sits flush against
-  // the parent's bottom edge.
+  // Used when the bar is rendered as an overlay (e.g. along the bottom of a
+  // thumbnail). Drops the marginTop so the bar sits flush against the
+  // parent's bottom edge.
   containerCompact: {
     marginTop: 0,
   },

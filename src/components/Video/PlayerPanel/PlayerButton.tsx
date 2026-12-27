@@ -4,8 +4,8 @@
 // ones that show a setting, its current value. White with dark text while
 // it has the focus, like a row of the settings panel it opens.
 import { Ionicons } from "@expo/vector-icons";
-import { memo } from "react";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { memo, type Ref } from "react";
+import { Pressable, StyleSheet, Text, type View } from "react-native";
 
 import { PANEL_COLORS } from "./PanelRow";
 
@@ -23,6 +23,8 @@ interface PlayerButtonProps {
   accessibilityLabel: string;
   /** False to keep the remote's focus off it. On by default. */
   focusable?: boolean;
+  /** The button's view, for a caller that sends the focus back to it. */
+  ref?: Ref<View>;
   testID?: string;
 }
 
@@ -33,9 +35,11 @@ const PlayerButton = memo(
     onPress,
     accessibilityLabel,
     focusable = true,
+    ref,
     testID,
   }: PlayerButtonProps) => (
     <Pressable
+      ref={ref}
       style={({ focused, pressed }) => [
         styles.button,
         focused && styles.buttonFocused,

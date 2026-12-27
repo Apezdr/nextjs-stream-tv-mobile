@@ -34,15 +34,23 @@ describe("playerScrimState", () => {
     expect(dim).toBeLessThanOrEqual(0.05);
   });
 
-  it("has its own gradients for the open episode strip and for the panel", () => {
+  it("has its own gradients for the episode overlay and for the panel", () => {
+    // The overlay sends the controls away, and is drawn for without them.
+    expect(state({ episodesOpen: true }).mode).toBe("episodes");
     expect(state({ controlsVisible: true, episodesOpen: true }).mode).toBe(
       "episodes",
     );
     expect(state({ panelOpen: true }).mode).toBe("settings");
-    // The panel hides the controls; whatever the strip was doing is moot.
     expect(state({ panelOpen: true, episodesOpen: true }).mode).toBe(
       "settings",
     );
+  });
+
+  it("keeps the overlay's gradients through a pause left alone, and dims under them", () => {
+    expect(state({ episodesOpen: true, paused: true, idleStage: 3 })).toEqual({
+      mode: "episodes",
+      dim: PAUSE_IDLE_DIM[2],
+    });
   });
 
   it("dims a paused picture the same under the controls and under the panel", () => {
@@ -126,6 +134,11 @@ describe("playerControlsVisible", () => {
   it("makes way for the settings panel", () => {
     expect(visible({ panelOpen: true, isRemoteActive: true })).toBe(false);
     expect(visible({ panelOpen: true, isPlaying: false })).toBe(false);
+  });
+
+  it("makes way for the episode overlay", () => {
+    expect(visible({ episodesOpen: true, isRemoteActive: true })).toBe(false);
+    expect(visible({ episodesOpen: true, isPlaying: false })).toBe(false);
   });
 
   it("keeps them through the first stages of a pause left alone, then puts them away", () => {

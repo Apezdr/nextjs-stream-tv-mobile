@@ -1,7 +1,7 @@
 import { tvCaptionPlacement } from "@/src/utils/captionPlacement";
 
-// The SHIELD's picture is 960 x 540 dp. With the episode list closed the
-// seek bar begins 372 dp down and the title row ends at 60.
+// The SHIELD's picture is 960 x 540 dp. The seek bar begins 372 dp down
+// and the title row ends at 60.
 const MEASURED = {
   pictureHeight: 540,
   topBarBottom: 60,
@@ -28,9 +28,7 @@ describe("tvCaptionPlacement", () => {
   });
 
   it("follows the seek bar when the controls are laid out differently", () => {
-    // The open episode list pushes the seek bar up the picture.
     expect(place({ seekBarTop: 180 })).toEqual({ top: 60, bottom: 360 });
-    // A film has no episode strip under its buttons, so the bar sits lower.
     expect(place({ seekBarTop: 400 })).toEqual({ top: 60, bottom: 140 });
   });
 
@@ -80,6 +78,30 @@ describe("tvCaptionPlacement", () => {
 
     it("leaves a caption where it is without a notice", () => {
       expect(place({ controlsOnScreen: false, noticeBottom: 0 })).toBeNull();
+    });
+  });
+
+  describe("with the episode overlay open", () => {
+    it("keeps a caption above the row of cards and below the title", () => {
+      // The controls are away; the title stays for the overlay.
+      expect(
+        place({
+          controlsOnScreen: false,
+          titleOnScreen: true,
+          episodesHeight: 210,
+        }),
+      ).toEqual({ top: 60, bottom: 210 });
+    });
+
+    it("clears whichever stands higher while the controls fade out", () => {
+      expect(place({ episodesHeight: 210 })).toEqual({ top: 60, bottom: 210 });
+      expect(place({ episodesHeight: 120 })).toEqual({ top: 60, bottom: 168 });
+    });
+
+    it("moves the caption even before the controls have been measured", () => {
+      expect(
+        place({ controlsOnScreen: false, episodesHeight: 210, seekBarTop: 0 }),
+      ).toEqual({ top: 0, bottom: 210 });
     });
   });
 

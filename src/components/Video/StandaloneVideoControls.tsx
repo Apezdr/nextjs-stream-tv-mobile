@@ -16,7 +16,7 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 
-import EpisodeCarousel from "./EpisodeCarousel";
+import EpisodeOverlay from "./EpisodeOverlay/EpisodeOverlay";
 import { AudioTabProps } from "./PlayerPanel/AudioTab";
 import { CaptionsTabProps } from "./PlayerPanel/CaptionsTab";
 import { InfoTabProps } from "./PlayerPanel/InfoTab";
@@ -64,6 +64,10 @@ import {
 } from "@/src/utils/autoCaptions";
 import { tvCaptionPlacement } from "@/src/utils/captionPlacement";
 import {
+  EPISODE_OVERLAY_HEIGHT,
+  nowPlayingLine,
+} from "@/src/utils/episodeOverlay";
+import {
   PLAYER_PANEL_INSET,
   PlayerPanelTab,
   formatDeliveryBadge,
@@ -81,6 +85,9 @@ import { describeStreamTier } from "@/src/utils/streamUrls";
 // How long the controls take to fade in or out.
 /** What a pause left alone says once the controls have gone. */
 const PAUSED_NOTICE = pausedNoticeText(Platform.isTVOS);
+
+/** A title with no season to show: one list for every such render. */
+const NO_EPISODES: TVDeviceEpisode[] = [];
 
 /** The controls come in a little slower than they go. */
 const CONTROLS_FADE_IN_MS = 200;
@@ -121,11 +128,12 @@ interface StandaloneVideoControlsProps {
   // The active source URL; fetched and parsed for audio format metadata
   // (CHANNELS/codec per rendition group) that the player API doesn't expose.
   videoURL?: string | null;
-  // New props for episode carousel
+  // The season that is playing, for the episode overlay: its episodes, its
+  // number, which one is playing, and what choosing another does.
   episodes?: TVDeviceEpisode[];
+  seasonNumber?: number;
   currentEpisodeNumber?: number;
   onEpisodeSelect?: (episode: TVDeviceEpisode) => void;
-  isLoadingEpisodes?: boolean;
   // Enhanced episode switching props
   isEpisodeSwitching?: boolean;
   episodeSwitchError?: string | null;
@@ -141,10 +149,12 @@ interface StandaloneVideoControlsProps {
 
 // Self-contained video controls that get time data directly from player.
 //
-// Three states: watching (nothing drawn but the caption), controls (title
-// row, seek bar, one row of buttons, the episode strip) and panel (the
-// settings panel alone, the controls away). The buttons open the panel on
-// their tab; see PlayerSettingsPanel for how the remote moves through it.
+// Four states: watching (nothing drawn but the caption), controls (title
+// row, seek bar, one row of buttons), panel (the settings panel alone, the
+// controls away) and episodes (the episode overlay along the bottom, the
+// title still at the top). The buttons open the panel on their tab, and
+// Episodes opens the overlay; see PlayerSettingsPanel and EpisodeOverlay
+// for how the remote moves through each.
 const StandaloneVideoControls = memo(
   ({
     player,
@@ -156,9 +166,9 @@ const StandaloneVideoControls = memo(
     showAudioControls = false,
     videoURL = null,
     episodes,
+    seasonNumber,
     currentEpisodeNumber,
     onEpisodeSelect,
-    isLoadingEpisodes = false,
     isEpisodeSwitching = false,
     episodeSwitchError = null,
     qualityTiers,
@@ -191,7 +201,7 @@ const StandaloneVideoControls = memo(
     // imperatively after an episode select. Replaces a prior dynamic
     // `hasTVPreferredFocus={!seekBarShouldFocus}` toggle that flipped on a
     // 200ms timer and raced with user DOWN-presses, intermittently re-stealing
-    // focus from the captions/episode carousel.
+    // focus from the buttons.
     const seekBarRef = useRef<SeekBarRef>(null);
     const [seekBarNode, setSeekBarNode] = useState<View | null>(null);
     const seekBarRefCallback = useCallback((node: SeekBarRef | null) => {
@@ -362,11 +372,32 @@ const StandaloneVideoControls = memo(
       setPanelTab(null);
       resetActivityTimer();
     }, [resetActivityTimer]);
-    // The panel is a window of its own and would stay over whatever screen
-    // covers the player (the screensaver), so it closes when one does.
+
+    // The episode overlay, opened from the Episodes button. The controls
+    // make way for it as they do for the panel.
+    const [episodesOpen, setEpisodesOpen] = useState(false);
+    const episodesOpenRef = useRef(episodesOpen);
+    episodesOpenRef.current = episodesOpen;
+    const openEpisodes = useCallback(() => {
+      setEpisodesOpen(true);
+      resetActivityTimer();
+    }, [resetActivityTimer]);
+    // Closing brings the controls back, with the focus on the Episodes
+    // button: that is where it was left in this window.
+    const closeEpisodes = useCallback(() => {
+      setEpisodesOpen(false);
+      resetActivityTimer();
+    }, [resetActivityTimer]);
+
+    // The panel and the overlay are windows of their own and would stay over
+    // whatever screen covers the player (the screensaver), so they close
+    // when one does.
     useFocusEffect(
       useCallback(() => {
-        return () => setPanelTab(null);
+        return () => {
+          setPanelTab(null);
+          setEpisodesOpen(false);
+        };
       }, []),
     );
 
@@ -441,10 +472,19 @@ const StandaloneVideoControls = memo(
       settleActivity(RESUME_CONTROLS_MS),
     );
 
+    // A season's episodes, once the video has a length (the button row waits
+    // for that too). The overlay itself only needs the episodes: an episode
+    // switch takes the length away for a moment, and must not close it.
+    const hasSeason =
+      videoInfo?.type === "tv" && !!episodes && episodes.length > 0;
+    const hasEpisodes = duration > 0 && hasSeason;
+    const episodesShown = episodesOpen && hasSeason;
+
     // The controls show while the remote is in use or the video is paused,
-    // and make way for the settings panel while it is open.
+    // and make way for the settings panel and the episode overlay.
     const controlsVisible = playerControlsVisible({
       panelOpen,
+      episodesOpen: episodesShown,
       isRemoteActive: remoteActive,
       isPlaying,
       idleStage,
@@ -471,12 +511,8 @@ const StandaloneVideoControls = memo(
       );
       return () => clearTimeout(timer);
     }, [controlsVisible]);
-
-    const hasEpisodeCarousel =
-      duration > 0 &&
-      videoInfo?.type === "tv" &&
-      !!episodes &&
-      episodes.length > 0;
+    const controlsVisibleRef = useRef(controlsVisible);
+    controlsVisibleRef.current = controlsVisible;
 
     // The title is on screen without the controls at two moments
     // (useTitleLinger). After a pause it outlasts them: once the viewer has
@@ -495,7 +531,9 @@ const StandaloneVideoControls = memo(
       panelOpen,
       opening,
     });
-    const titleVisible = controlsVisible || titleLingering;
+    // And it stays for the episode overlay: what is playing, above the row
+    // of what could be.
+    const titleVisible = controlsVisible || titleLingering || episodesShown;
     // The title has its own fade for that. With the controls it comes and
     // goes at their pace; left by itself it goes with the gradient behind
     // it, which is slower. As an introduction it fades in.
@@ -530,13 +568,42 @@ const StandaloneVideoControls = memo(
       return () => clearTimeout(timer);
     }, [titleVisible, titleLingering, titleAnim]);
 
+    // While the episode overlay is open the Back button is away with the
+    // rest of the controls, and the title moves into its place: it then
+    // starts where the row of cards under it does.
+    const [backWidth, setBackWidth] = useState(0);
+    const handleBackLayout = useCallback((event: LayoutChangeEvent) => {
+      setBackWidth(Math.round(event.nativeEvent.layout.width));
+    }, []);
+    const titleShift = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+      Animated.timing(titleShift, {
+        toValue: episodesShown ? 1 : 0,
+        duration: episodesShown ? CONTROLS_FADE_IN_MS : CONTROLS_FADE_OUT_MS,
+        useNativeDriver: true,
+      }).start();
+    }, [episodesShown, titleShift]);
+    const titleStyle = useMemo(
+      () => ({
+        opacity: titleAnim,
+        transform: [
+          {
+            translateX: titleShift.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, -backWidth],
+            }),
+          },
+        ],
+      }),
+      [titleAnim, titleShift, backWidth],
+    );
+
     // What is drawn over the picture for the controls to be read against,
     // and how far a paused picture is dimmed (src/utils/playerScrim.ts).
-    const [episodesOpen, setEpisodesOpen] = useState(false);
     const scrim = playerScrimState({
       controlsVisible,
       panelOpen,
-      episodesOpen: episodesOpen && hasEpisodeCarousel,
+      episodesOpen: episodesShown,
       paused: pauseDimmed,
       idleStage,
       titleLingering,
@@ -558,14 +625,13 @@ const StandaloneVideoControls = memo(
       const { y, height } = event.nativeEvent.layout;
       setTopBarBottom(Math.round(y + height));
     }, []);
-    // The seek bar moves up when the episode list opens under it, and this
-    // follows it.
     const handleSeekSectionLayout = useCallback((event: LayoutChangeEvent) => {
       setSeekBarTop(Math.round(event.nativeEvent.layout.y));
     }, []);
 
-    // Captions are drawn above the seek bar while the controls show, and
-    // beside the settings panel while it is open (see captionPlacement).
+    // Captions are drawn above the seek bar while the controls show, above
+    // the episode overlay, and beside the settings panel while it is open
+    // (see captionPlacement).
     // Only as the full-screen overlay: the measurements are the picture's.
     const captionInset = useMemo(
       () =>
@@ -575,6 +641,7 @@ const StandaloneVideoControls = memo(
               titleOnScreen,
               noticeBottom: pausedNoticeShown ? NOTICE_TOP_REACH : 0,
               panelInset: panelOpen ? PLAYER_PANEL_INSET : 0,
+              episodesHeight: episodesShown ? EPISODE_OVERLAY_HEIGHT : 0,
               pictureHeight,
               topBarBottom,
               seekBarTop,
@@ -587,6 +654,7 @@ const StandaloneVideoControls = memo(
         titleOnScreen,
         pausedNoticeShown,
         panelOpen,
+        episodesShown,
         pictureHeight,
         topBarBottom,
         seekBarTop,
@@ -603,9 +671,9 @@ const StandaloneVideoControls = memo(
     //
     // The overlay fades to opacity 0 but stays MOUNTED and FOCUSABLE — there is
     // no pointerEvents gating — so without this, focus is left wherever the
-    // user last moved it (a button, the episode carousel) sitting on an
-    // invisible control. The next keypress then acts on that hidden target
-    // instead of revealing a predictable overlay.
+    // user last moved it (a button) sitting on an invisible control. The next
+    // keypress then acts on that hidden target instead of revealing a
+    // predictable overlay.
     const prevShouldShowRef = useRef(true);
     useEffect(() => {
       const shouldShow = controlsVisible;
@@ -624,15 +692,20 @@ const StandaloneVideoControls = memo(
       // without the UI becoming visible first. Hidden therefore implies the
       // SeekBar is focused, and its onPress is wired to handleTogglePlay.
       //
-      // Not while the settings panel is open: the controls are hidden for
-      // it, the remote is in the panel's own window, and the button that
-      // opened it must still have the focus when the panel closes.
+      // Not while the settings panel or the episode overlay is open: the
+      // controls are hidden for it, the remote is in its own window, and the
+      // button that opened it must still have the focus when it closes.
       //
       // Deferred a frame, like the other imperative focus calls here: the
       // SeekBar's ref can be momentarily null while it re-renders (playerState
       // changes during episode switching remount its subtree), and a
       // synchronous call would silently no-op and break the invariant.
-      if (prevShouldShowRef.current && !shouldShow && !panelOpenRef.current) {
+      if (
+        prevShouldShowRef.current &&
+        !shouldShow &&
+        !panelOpenRef.current &&
+        !episodesOpenRef.current
+      ) {
         const raf = requestAnimationFrame(() => {
           seekBarRef.current?.focus();
         });
@@ -709,8 +782,8 @@ const StandaloneVideoControls = memo(
     // the page remounted several times during load (re-running the effect each
     // time); with the load now stabilized, statusChange may fire only once
     // before duration is populated, which would leave `duration` at 0 and
-    // hide the button row + EpisodeCarousel (both gated on duration > 0)
-    // and break down-navigation from the seek bar.
+    // hide the button row (gated on duration > 0) and break down-navigation
+    // from the seek bar.
     useEffect(() => {
       if (player && player.duration && player.duration !== duration) {
         setDuration(player.duration);
@@ -804,6 +877,77 @@ const StandaloneVideoControls = memo(
       resetActivityTimer();
       onInfoPress?.();
     }, [onInfoPress, resetActivityTimer]);
+
+    // The episode overlay is entered on the card the focus was last on, for
+    // as long as the same episode plays; after that, on the one playing.
+    const playingEpisodeNumber = currentEpisodeNumber || 1;
+    const lastEpisodeFocus = useRef<{
+      playing: number;
+      focused: number;
+    } | null>(null);
+    const handleEpisodeFocus = useCallback(
+      (episode: TVDeviceEpisode) => {
+        lastEpisodeFocus.current = {
+          playing: playingEpisodeNumber,
+          focused: episode.episodeNumber,
+        };
+      },
+      [playingEpisodeNumber],
+    );
+    const lastFocusedEpisodeNumber =
+      lastEpisodeFocus.current?.playing === playingEpisodeNumber
+        ? lastEpisodeFocus.current.focused
+        : null;
+
+    // OK on a card of the overlay. The episode that is playing is only
+    // returned to. Another is switched to, one switch at a time: the overlay
+    // closes and the focus goes back to the SeekBar, where SELECT pauses,
+    // deferred past the overlay's dismissal as in handleRestart.
+    const handleEpisodeChoice = useCallback(
+      (episode: TVDeviceEpisode) => {
+        if (episode.episodeNumber === playingEpisodeNumber) {
+          closeEpisodes();
+          return;
+        }
+        if (isEpisodeSwitching || !onEpisodeSelect) return;
+        closeEpisodes();
+        onEpisodeSelect(episode);
+        requestAnimationFrame(() => {
+          seekBarRef.current?.focus();
+        });
+      },
+      [
+        playingEpisodeNumber,
+        isEpisodeSwitching,
+        onEpisodeSelect,
+        closeEpisodes,
+      ],
+    );
+
+    // DOWN from the button row opens the overlay as well. Under the row is
+    // a strip that takes the focus only to hand it on: to the Episodes
+    // button, so that is where the focus is when the overlay closes.
+    const episodesButtonRef = useRef<View>(null);
+    const handleEpisodesShortcut = useCallback(() => {
+      // Reached with the controls hidden, the platform put the focus there
+      // by itself: back to the SeekBar, as for anything hidden.
+      if (!controlsVisibleRef.current) {
+        seekBarRef.current?.focus();
+        return;
+      }
+      episodesButtonRef.current?.requestTVFocus();
+      openEpisodes();
+    }, [openEpisodes]);
+
+    // Where the player is in the playing episode, for the bar on its card.
+    // In tenths of a percent: the overlay is not redrawn for less.
+    const playingPercent =
+      duration > 0
+        ? Math.min(
+            100,
+            Math.max(0, Math.round((currentTime / duration) * 1000) / 10),
+          )
+        : null;
 
     // Initialize caption language from persisted preferences
     useEffect(() => {
@@ -1005,7 +1149,10 @@ const StandaloneVideoControls = memo(
                 the viewer had not seen yet, one OK away from leaving. */}
             <View style={styles.topBar} onLayout={handleTopBarLayout}>
               {onExitWatchMode ? (
-                <Animated.View style={{ opacity: fadeAnim }}>
+                <Animated.View
+                  style={{ opacity: fadeAnim }}
+                  onLayout={handleBackLayout}
+                >
                   <TVFocusGuideView
                     trapFocusLeft
                     trapFocusRight
@@ -1024,7 +1171,7 @@ const StandaloneVideoControls = memo(
                 </Animated.View>
               ) : null}
               <Animated.View
-                style={[styles.titleGroup, { opacity: titleAnim }]}
+                style={[styles.titleGroup, titleStyle]}
                 testID="player-title"
               >
                 {overlayMode && videoInfo?.logo ? (
@@ -1044,7 +1191,9 @@ const StandaloneVideoControls = memo(
                   <>
                     <View style={styles.titleDivider} />
                     <Text style={styles.episodeTitle} numberOfLines={1}>
-                      {infoSubheading}
+                      {episodesShown
+                        ? nowPlayingLine(playingEpisodeNumber, infoSubheading)
+                        : infoSubheading}
                     </Text>
                   </>
                 ) : null}
@@ -1123,18 +1272,18 @@ const StandaloneVideoControls = memo(
               />
 
               {/* 4. One row of buttons, each opening the settings panel on
-                  its tab - only shown when duration is available. The guide
-                  spans the width, so DOWN from the (full-width) seek bar
-                  lands in this row of narrow centered buttons instead of
-                  spatially skipping to the episode carousel below, and
-                  comes back to the button last used. LEFT and RIGHT stop at
-                  its ends; DOWN stops here when no carousel is below. */}
+                  its tab, and Episodes opening the episode overlay - only
+                  shown when duration is available. The guide spans the
+                  width, so DOWN from the (full-width) seek bar lands in
+                  this row of narrow centered buttons and comes back to the
+                  button last used. LEFT and RIGHT stop at its ends; DOWN
+                  stops here for a title with no episodes. */}
               {duration > 0 && (
                 <TVFocusGuideView
                   autoFocus
                   trapFocusLeft
                   trapFocusRight
-                  trapFocusDown={!hasEpisodeCarousel}
+                  trapFocusDown={!hasEpisodes}
                   style={styles.buttonRow}
                 >
                   {captionsPanel && (
@@ -1164,6 +1313,16 @@ const StandaloneVideoControls = memo(
                       testID="player-button-quality"
                     />
                   )}
+                  {hasEpisodes && (
+                    <PlayerButton
+                      ref={episodesButtonRef}
+                      icon="albums-outline"
+                      label="Episodes"
+                      onPress={openEpisodes}
+                      accessibilityLabel="Episodes"
+                      testID="player-button-episodes"
+                    />
+                  )}
                   {infoPanel && (
                     <PlayerButton
                       icon={PLAYER_PANEL_TABS.info.icon}
@@ -1175,27 +1334,19 @@ const StandaloneVideoControls = memo(
                 </TVFocusGuideView>
               )}
 
-              {/* 5. Episode Carousel Section - only show when duration is available */}
-              {hasEpisodeCarousel && episodes && (
-                <View style={styles.episodeCarouselInFlow}>
-                  <EpisodeCarousel
-                    episodes={episodes}
-                    currentEpisodeNumber={currentEpisodeNumber || 1}
-                    onEpisodeSelect={(episode) => {
-                      resetActivityTimer();
-                      if (onEpisodeSelect) {
-                        onEpisodeSelect(episode);
-                        // Transfer focus back to the SeekBar imperatively.
-                        // This replaces the prior 200ms `seekBarShouldFocus`
-                        // toggle, which raced with user navigation.
-                        seekBarRef.current?.focus();
-                      }
-                    }}
-                    isLoading={isLoadingEpisodes}
-                    disabled={isEpisodeSwitching}
-                    onExpandedChange={setEpisodesOpen}
-                  />
-                </View>
+              {/* 5. DOWN from the buttons opens the episode overlay as well.
+                  This strip, in the space under the row, is what DOWN
+                  finds: it takes the focus only to hand it to the Episodes
+                  button and open the overlay (handleEpisodesShortcut). */}
+              {hasEpisodes && (
+                <Pressable
+                  style={styles.episodesShortcut}
+                  onFocus={handleEpisodesShortcut}
+                  focusable
+                  isTVSelectable
+                  accessible={false}
+                  testID="player-episodes-shortcut"
+                />
               )}
 
               {/* Episode switching error display */}
@@ -1232,6 +1383,19 @@ const StandaloneVideoControls = memo(
           quality={qualityPanel}
           info={infoPanel}
         />
+
+        <EpisodeOverlay
+          open={episodesShown}
+          episodes={episodes ?? NO_EPISODES}
+          playingEpisodeNumber={playingEpisodeNumber}
+          playingPercent={playingPercent}
+          seasonNumber={seasonNumber}
+          lastFocusedEpisodeNumber={lastFocusedEpisodeNumber}
+          onSelect={handleEpisodeChoice}
+          onClose={closeEpisodes}
+          onFocusEpisode={handleEpisodeFocus}
+          onActivity={resetActivityTimer}
+        />
       </View>
     );
   },
@@ -1266,10 +1430,6 @@ const styles = StyleSheet.create({
     width: 6,
   },
 
-  episodeCarouselInFlow: {
-    width: "100%",
-  },
-
   episodeSwitchingContent: {
     alignItems: "center",
     flexDirection: "row",
@@ -1300,6 +1460,15 @@ const styles = StyleSheet.create({
     textShadowColor: "rgba(0, 0, 0, 0.8)",
     textShadowOffset: { width: 1, height: 1 },
     textShadowRadius: 3,
+  },
+
+  // In the space the button row keeps under itself: nothing moves for it.
+  episodesShortcut: {
+    bottom: 0,
+    height: 8,
+    left: 0,
+    position: "absolute",
+    right: 0,
   },
 
   errorContainer: {

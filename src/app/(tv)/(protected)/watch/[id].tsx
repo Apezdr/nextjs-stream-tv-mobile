@@ -109,9 +109,8 @@ export default function WatchPage() {
     null,
   );
 
-  // Episode carousel state and management
+  // The playing season's episodes, for the player's episode overlay
   const [episodes, setEpisodes] = useState<TVDeviceEpisode[]>([]);
-  const [isLoadingEpisodes, setIsLoadingEpisodes] = useState(false);
   const [hasLoadedEpisodesOnce, setHasLoadedEpisodesOnce] = useState(false);
   const [isPending, startTransition] = useTransition();
   const episodeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -491,21 +490,17 @@ export default function WatchPage() {
       return;
     }
 
-    // Smart loading state: Only show skeleton for first load when no episodes exist
+    // The first load and a background refresh fetch the same thing: the
+    // Episodes button appears once there are episodes to show.
     const isFirstLoad =
       !hasLoadedEpisodesOnceRef.current && episodesLengthRef.current === 0;
 
     try {
-      if (isFirstLoad) {
-        setIsLoadingEpisodes(true);
-        console.log(
-          "[WatchPage] First load - showing skeleton while fetching episode data",
-        );
-      } else {
-        console.log(
-          "[WatchPage] Background refresh - updating episodes silently",
-        );
-      }
+      console.log(
+        isFirstLoad
+          ? "[WatchPage] First load - fetching episode data"
+          : "[WatchPage] Background refresh - updating episodes silently",
+      );
 
       console.log(
         "[WatchPage] Fetching episode data for season",
@@ -525,10 +520,6 @@ export default function WatchPage() {
       }
     } catch (error) {
       console.error("[WatchPage] Error fetching episode data:", error);
-    } finally {
-      if (isFirstLoad) {
-        setIsLoadingEpisodes(false);
-      }
     }
   }, [params.type, params.id, currentSeasonNumber]);
 
@@ -1134,9 +1125,9 @@ export default function WatchPage() {
           hasQualityDescended={quality.hasDescended}
           qualityBadge={qualityBadge}
           episodes={params.type === "tv" ? episodes : undefined}
+          seasonNumber={params.type === "tv" ? currentSeasonNumber : undefined}
           currentEpisodeNumber={effectiveEpisodeNumber}
           onEpisodeSelect={handleEpisodeSelect}
-          isLoadingEpisodes={isLoadingEpisodes}
           isEpisodeSwitching={isEpisodeSwitching}
           episodeSwitchError={episodeSwitchError}
         />
