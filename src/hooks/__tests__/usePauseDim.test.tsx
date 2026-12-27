@@ -100,6 +100,24 @@ describe("usePauseDim", () => {
     expect(dimmed).toBe(false);
   });
 
+  it("is clear in the very render the video plays again in", () => {
+    const seen: boolean[] = [];
+    function Recorder(props: PauseDimInput) {
+      seen.push(usePauseDim(props));
+      return null;
+    }
+    act(() => {
+      renderer = create(<Recorder {...PLAYING} />);
+    });
+    act(() => renderer.update(<Recorder {...PAUSED} />));
+    wait(PAUSE_DIM_DELAY_MS);
+    expect(seen[seen.length - 1]).toBe(true);
+    seen.length = 0;
+    act(() => renderer.update(<Recorder {...PLAYING} />));
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen).not.toContain(true);
+  });
+
   it("stays dark through a skip made while paused", () => {
     set(PLAYING);
     set(PAUSED);

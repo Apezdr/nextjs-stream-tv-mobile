@@ -83,10 +83,16 @@ export function useTitleLinger({
     return () => clearTimeout(timer);
   }, [phase]);
 
+  // The render a pause ends in comes before the first effect above has
+  // seen it. A pause that was left alone has nothing but itself keeping the
+  // controls up, so they go in that same render: the title must not go with
+  // them and come back once the phase has caught up.
+  const resuming = wasPaused.current && !paused && isPlaying;
+
   // Read in the render the controls go in, while the phase is still
   // `waiting`: the title must not dip for a frame on its way to lingering.
   return (
-    (opening || phase !== "off") &&
+    (opening || resuming || phase !== "off") &&
     enabled &&
     !paused &&
     !panelOpen &&

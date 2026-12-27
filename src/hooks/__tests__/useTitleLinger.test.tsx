@@ -83,6 +83,25 @@ describe("useTitleLinger", () => {
     expect(seen).not.toContain(false);
   });
 
+  it("stays when the controls go in the render the pause ends in", () => {
+    // The pause was left alone: only the pause kept the controls up, and
+    // they go as the video starts.
+    const seen: boolean[] = [];
+    function Recorder(props: TitleLingerInput) {
+      seen.push(useTitleLinger(props));
+      return null;
+    }
+    act(() => {
+      renderer = create(<Recorder {...WATCHING} {...PAUSED} />);
+    });
+    seen.length = 0;
+    act(() => renderer.update(<Recorder {...WATCHING} />));
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen).not.toContain(false);
+    wait(TITLE_LINGER_MS);
+    expect(seen[seen.length - 1]).toBe(false);
+  });
+
   it("does nothing when the controls go without a pause before them", () => {
     set(WATCHING);
     // A key press shows the controls, and they go again.
