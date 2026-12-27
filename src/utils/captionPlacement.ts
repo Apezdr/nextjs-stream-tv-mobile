@@ -19,6 +19,11 @@
  * corner (StandaloneVideoControls). A caption anchored to the top keeps
  * below that too.
  *
+ * While the episode overlay is open the controls are away and its row of
+ * cards takes the bottom of the picture. A caption anchored to the bottom
+ * is drawn above the row; the title stays, so one at the top keeps below
+ * that.
+ *
  * While the settings panel is open the controls are away and the panel
  * covers the right of the picture. A caption is then centred in what is
  * left of the picture, at its usual height, so a change made in the panel
@@ -56,6 +61,11 @@ export interface TvCaptionPlacementInput {
    * margin included. 0 while it is closed.
    */
   panelInset: number;
+  /**
+   * How far up the episode overlay reaches, from the bottom of the
+   * picture. 0, or left out, while it is closed.
+   */
+  episodesHeight?: number;
   /** Height of the picture. 0 until it has been measured. */
   pictureHeight: number;
   /** Bottom of the title row, from the top of the picture. */
@@ -72,6 +82,7 @@ export function tvCaptionPlacement({
   titleOnScreen = controlsOnScreen,
   noticeBottom = 0,
   panelInset,
+  episodesHeight = 0,
   pictureHeight,
   topBarBottom,
   seekBarTop,
@@ -84,7 +95,12 @@ export function tvCaptionPlacement({
     (controlsOnScreen || titleOnScreen) && measured ? topBarBottom : 0,
     noticeBottom,
   );
-  const bottom = beside ? pictureHeight - seekBarTop : 0;
+  // The controls take a moment to fade as the overlay opens, too: the
+  // caption clears whichever of the two stands higher.
+  const bottom = Math.max(
+    beside ? pictureHeight - seekBarTop : 0,
+    episodesHeight,
+  );
 
   if (panelInset > 0) return { top, bottom, right: panelInset };
   return top > 0 || bottom > 0 ? { top, bottom } : null;

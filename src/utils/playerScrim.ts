@@ -17,7 +17,7 @@ export type PlayerScrimMode =
   | "hidden"
   /** The controls: title row at the top, seek bar and buttons below. */
   | "controls"
-  /** The controls with the episode strip open under them. */
+  /** The episode overlay: its row of cards below, the title above. */
   | "episodes"
   /** The settings panel, at the right. */
   | "settings"
@@ -54,7 +54,7 @@ export const PAUSED_DIM = 0.15;
 export interface PlayerScrimInput {
   controlsVisible: boolean;
   panelOpen: boolean;
-  /** The episode strip is open under the controls. */
+  /** The episode overlay is open. */
   episodesOpen: boolean;
   /** The video is paused (usePauseDim: not loading, seeking or rebuffering). */
   paused: boolean;
@@ -79,15 +79,15 @@ export function playerScrimState({
 }: PlayerScrimInput): PlayerScrimState {
   const mode: PlayerScrimMode = panelOpen
     ? "settings"
-    : controlsVisible
-      ? episodesOpen
-        ? "episodes"
-        : "controls"
-      : titleLingering
-        ? "title"
-        : paused && idleStage >= PAUSE_IDLE_HIDES_CONTROLS
-          ? "idle"
-          : "hidden";
+    : episodesOpen
+      ? "episodes"
+      : controlsVisible
+        ? "controls"
+        : titleLingering
+          ? "title"
+          : paused && idleStage >= PAUSE_IDLE_HIDES_CONTROLS
+            ? "idle"
+            : "hidden";
   if (!paused) return { mode, dim: MODE_DIM[mode] };
   return {
     mode,
@@ -125,25 +125,29 @@ export const RESUME_CONTROLS_MS = 1000;
 export const OPENING_CONTROLS_MS = 4000;
 
 /**
- * Whether the controls show. A pause left alone long enough hides them, and
- * a title that is still opening has not been paused: only a key press shows
+ * Whether the controls show. They make way for the settings panel and for
+ * the episode overlay. A pause left alone long enough hides them, and a
+ * title that is still opening has not been paused: only a key press shows
  * them then.
  */
 export function playerControlsVisible({
   panelOpen,
+  episodesOpen = false,
   isRemoteActive,
   isPlaying,
   idleStage,
   opening = false,
 }: {
   panelOpen: boolean;
+  /** The episode overlay is open. */
+  episodesOpen?: boolean;
   isRemoteActive: boolean;
   isPlaying: boolean;
   idleStage: PauseIdleStage;
   /** The title has not played yet (usePlayerOpening). */
   opening?: boolean;
 }): boolean {
-  if (panelOpen) return false;
+  if (panelOpen || episodesOpen) return false;
   if (isRemoteActive) return true;
   if (opening) return false;
   return !isPlaying && idleStage < PAUSE_IDLE_HIDES_CONTROLS;
@@ -206,14 +210,20 @@ export const SCRIM_GRADIENTS = {
       { offset: 1, opacity: 1 },
     ],
   },
-  /** The bottom 65%: the controls stand higher over the open episodes. */
+  /**
+   * The bottom 65%: behind the episode overlay, whose row of cards stands
+   * higher than the controls do. The overlay takes the bottom 39% of the
+   * picture: about two thirds of the light is gone where its top line of
+   * text is, on the brightest picture, and nearly all of it under the
+   * cards' names.
+   */
   episodes: {
     extent: 0.65,
     stops: [
       { offset: 0, opacity: 0 },
-      { offset: 0.2, opacity: 0.25 },
-      { offset: 0.45, opacity: 0.6 },
-      { offset: 0.7, opacity: 0.85 },
+      { offset: 0.18, opacity: 0.2 },
+      { offset: 0.4, opacity: 0.62 },
+      { offset: 0.62, opacity: 0.86 },
       { offset: 1, opacity: 0.98 },
     ],
   },
@@ -246,8 +256,8 @@ export const SCRIM_STRENGTH: Record<
 > = {
   hidden: { top: 0, bottom: 0, episodes: 0, right: 0 },
   controls: { top: 1, bottom: 1, episodes: 0, right: 0 },
-  // A lighter top, about half its black at the edge: the tall gradient
-  // below already darkens most of the picture.
+  // A lighter top, about half its black at the edge: the title is still
+  // there, and the tall gradient below already darkens most of the picture.
   episodes: { top: 0.57, bottom: 0, episodes: 1, right: 0 },
   // A fifth of the bottom gradient: the captions are still down there.
   settings: { top: 0, bottom: 0.21, episodes: 0, right: 1 },
