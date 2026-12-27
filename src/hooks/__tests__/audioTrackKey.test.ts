@@ -412,6 +412,43 @@ describe("verdictMarksDescriptive (server-side track verdict)", () => {
     setVerdictAudioTracks(null);
     expect(isDescriptiveAudioTrack(track)).toBe(false);
   });
+
+  it("never applies the container verdict to an HLS rendition", () => {
+    const stereoRendition = {
+      id: "aud-aac:English",
+      language: "en",
+      label: "English",
+      name: "English",
+      channelCount: 2,
+    } as any;
+    expect(verdictMarksDescriptive(stereoRendition, hobbit)).toBe(false);
+  });
+
+  it("offers no commentary row for the transcoder's stereo downmix", () => {
+    // The stream's renditions are all re-encodes of the main mix; the stereo
+    // one only shares its language and channel count with the commentary.
+    const renditions = [
+      {
+        id: "aud-aac:English",
+        language: "en",
+        label: "English",
+        name: "English",
+        channelCount: 2,
+      },
+      {
+        id: "aud-ac3:English",
+        language: "en",
+        label: "English",
+        name: "English",
+        channelCount: 6,
+      },
+    ] as any;
+    setVerdictAudioTracks(hobbit);
+    const options = groupAudioTracksByLanguage(renditions);
+    expect(options.map((o) => o.label)).toEqual(["English"]);
+    // Nothing to correct either: the stereo rendition is a main mix.
+    expect(isDescriptiveAudioTrack(renditions[0])).toBe(false);
+  });
 });
 
 describe("preferredMainTrack", () => {

@@ -111,12 +111,17 @@ function normalizeTitle(title: string | null | undefined): string {
  * as commentary / audio description. Joins on the track title first (the
  * Matroska Name surfaces as `name` on Android and `label` on Apple), then on
  * language + channel count when that pair is unique in the container.
+ * Always false for an HLS rendition, which is not one of those tracks.
  */
 export function verdictMarksDescriptive(
   track: AudioTrack,
   verdict: DirectPlayAudioTrack[] | null = verdictAudioTracks,
 ): boolean {
   if (!verdict) return false;
+  // The verdict describes the source file's own tracks. An HLS rendition
+  // ("<GROUP-ID>:<NAME>") is the server's re-encode of a track it chose, so its
+  // language and channel count say nothing about which source track it is.
+  if (audioTrackGroupId(track) !== null) return false;
   const titles = [track.name, track.label]
     .map(normalizeTitle)
     .filter((t) => t.length > 0);
