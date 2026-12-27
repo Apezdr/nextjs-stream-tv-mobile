@@ -7,7 +7,6 @@ import {
   formatBytes,
   formatExactLength,
   formatInfoDate,
-  infoCastLines,
   infoEpisodeLine,
   infoFactsLine,
   infoTimeLine,
@@ -230,30 +229,6 @@ describe("infoTimeLine", () => {
         now,
       }),
     ).toBeNull();
-  });
-});
-
-describe("infoCastLines", () => {
-  it("names the first three and counts the rest from the server's total", () => {
-    expect(infoCastLines(FILM)).toEqual([
-      "Cast: Ryan Gosling, Harrison Ford, Ana de Armas +21",
-    ]);
-  });
-
-  it("gives an episode's guests a line of their own", () => {
-    expect(
-      infoCastLines({
-        cast: [{ name: "Matthew Rhys" }],
-        castCount: 1,
-        guestStars: [{ name: "Jane Roe" }, { name: "John Doe" }],
-        guestStarsCount: 2,
-      }),
-    ).toEqual(["Cast: Matthew Rhys", "Guests: Jane Roe, John Doe"]);
-  });
-
-  it("is empty for a record without people", () => {
-    expect(infoCastLines({ cast: [], guestStars: null })).toEqual([]);
-    expect(infoCastLines(null)).toEqual([]);
   });
 });
 

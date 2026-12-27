@@ -40,6 +40,9 @@ interface TVShowLayoutProps {
   onWatchlistFocus: () => void;
   onWatchlistBlur: () => void;
   onOverviewTruncationChange: (isTruncated: boolean) => void;
+  /** Opens the cast view. Left out when the show has no cast to show. */
+  onCast?: () => void;
+  castTileRef?: React.Ref<View>;
   /** Opens the Credits & licenses view. Shown only when the show has any. */
   onCredits?: () => void;
   creditsTileRef?: React.Ref<View>;
@@ -59,6 +62,8 @@ export default function TVShowLayout({
   onWatchlistFocus,
   onWatchlistBlur,
   onOverviewTruncationChange,
+  onCast,
+  castTileRef,
   onCredits,
   creditsTileRef,
 }: TVShowLayoutProps) {
@@ -127,6 +132,8 @@ export default function TVShowLayout({
           trailerUrl={trailerUrl}
           onFocus={onWatchlistFocus}
           onBlur={onWatchlistBlur}
+          onCast={onCast}
+          castTileRef={castTileRef}
           onCredits={hasCredits(mediaInfo.credits) ? onCredits : undefined}
           creditsTileRef={creditsTileRef}
         />

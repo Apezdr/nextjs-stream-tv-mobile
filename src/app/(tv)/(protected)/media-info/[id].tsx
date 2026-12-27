@@ -19,7 +19,9 @@ import {
 import { useBackdropManager } from "@/src/hooks/useBackdrop";
 import { useWatchlistToggle } from "@/src/hooks/useWatchlistToggle";
 import { useBackdropStore } from "@/src/stores/backdropStore";
+import { useCastViewStore } from "@/src/stores/castViewStore";
 import { useCreditsViewStore } from "@/src/stores/creditsViewStore";
+import { castGroups } from "@/src/utils/cast";
 import { hasCredits, titleCreditsKey } from "@/src/utils/credits";
 import { navigationHelper } from "@/src/utils/navigationHelper";
 
@@ -305,7 +307,9 @@ export default function MediaInfoPage() {
   // through creditsViewStore and makes no request of its own. A season has
   // no credits of its own: a show's key ignores the season.
   const creditsTileRef = useRef<View>(null);
-  const restoreCreditsFocusRef = useRef(false);
+  const castTileRef = useRef<View>(null);
+  // The tile a view was opened from, to hand the focus back to.
+  const restoreTileRef = useRef<React.RefObject<View | null> | null>(null);
 
   const handleOpenCredits = useCallback(() => {
     if (!mediaInfo || !hasCredits(mediaInfo.credits)) return;
@@ -314,7 +318,7 @@ export default function MediaInfoPage() {
       title: mediaInfo.title,
       credits: mediaInfo.credits,
     });
-    restoreCreditsFocusRef.current = true;
+    restoreTileRef.current = creditsTileRef;
     navigationHelper.navigateToTitleCredits({
       type: params.type,
       id: params.id,
@@ -322,15 +326,43 @@ export default function MediaInfoPage() {
     });
   }, [mediaInfo, params.type, params.id]);
 
-  // Back from the credits view lands focus on the Credits tile it left from.
-  // This screen stayed mounted beneath the view, so the tile's node is there;
-  // one frame lets the native side make it focusable again.
+  // --- Cast ---
+  // The response already carries the title's cast (a show's own, whichever
+  // season is open), so the view gets it through castViewStore and makes no
+  // request. Grouped as the website groups it (src/utils/cast.ts).
+  const titleCast = useMemo(
+    () =>
+      castGroups(mediaInfo as Record<string, unknown> | null | undefined, {
+        isEpisode: false,
+      }),
+    [mediaInfo],
+  );
+  const hasTitleCast = titleCast.length > 0;
+  const handleOpenCast = useCallback(() => {
+    if (!mediaInfo || titleCast.length === 0) return;
+    useCastViewStore.getState().hand({
+      key: titleCreditsKey({ type: params.type, id: params.id }),
+      title: mediaInfo.title,
+      groups: titleCast,
+    });
+    restoreTileRef.current = castTileRef;
+    navigationHelper.navigateToTitleCast({
+      type: params.type,
+      id: params.id,
+      title: mediaInfo.title,
+    });
+  }, [mediaInfo, titleCast, params.type, params.id]);
+
+  // Back from the credits or the cast view lands focus on the tile it left
+  // from. This screen stayed mounted beneath the view, so the tile's node is
+  // there; one frame lets the native side make it focusable again.
   useFocusEffect(
     useCallback(() => {
-      if (!restoreCreditsFocusRef.current) return;
-      restoreCreditsFocusRef.current = false;
+      const tile = restoreTileRef.current;
+      if (!tile) return;
+      restoreTileRef.current = null;
       const timer = setTimeout(() => {
-        creditsTileRef.current?.requestTVFocus();
+        tile.current?.requestTVFocus();
       }, 50);
       return () => clearTimeout(timer);
     }, []),
@@ -405,6 +437,8 @@ export default function MediaInfoPage() {
           onWatchlistFocus={handleWatchlistFocus}
           onWatchlistBlur={handleWatchlistBlur}
           onOverviewTruncationChange={handleOverviewTruncationChange}
+          onCast={hasTitleCast ? handleOpenCast : undefined}
+          castTileRef={castTileRef}
           onCredits={handleOpenCredits}
           creditsTileRef={creditsTileRef}
         />
@@ -420,6 +454,8 @@ export default function MediaInfoPage() {
           onWatchlistFocus={handleWatchlistFocus}
           onWatchlistBlur={handleWatchlistBlur}
           onOverviewTruncationChange={handleOverviewTruncationChange}
+          onCast={hasTitleCast ? handleOpenCast : undefined}
+          castTileRef={castTileRef}
           onCredits={handleOpenCredits}
           creditsTileRef={creditsTileRef}
         />

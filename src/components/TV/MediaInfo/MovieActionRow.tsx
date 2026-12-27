@@ -38,6 +38,10 @@ interface MovieActionRowProps {
   trailerUrl?: string;
   onWatchlistFocus: () => void;
   onWatchlistBlur: () => void;
+  /** Opens the cast view; the tile shows only when set. */
+  onCast?: () => void;
+  /** The Cast tile's node, so the page can hand focus back to it. */
+  castTileRef?: React.Ref<View>;
   /** Opens the Credits & licenses view; the tile shows only when set. */
   onCredits?: () => void;
   /** The Credits tile's node, so the page can hand focus back to it. */
@@ -50,6 +54,8 @@ export default function MovieActionRow({
   trailerUrl,
   onWatchlistFocus,
   onWatchlistBlur,
+  onCast,
+  castTileRef,
   onCredits,
   creditsTileRef,
 }: MovieActionRowProps) {
@@ -65,6 +71,11 @@ export default function MovieActionRow({
   const trailerWidth = useRef(new Animated.Value(COLLAPSED_WIDTH)).current;
   const trailerTextOpacity = useRef(new Animated.Value(0)).current;
   const trailerAnimId = useRef(0);
+
+  // Cast animation
+  const castWidth = useRef(new Animated.Value(COLLAPSED_WIDTH)).current;
+  const castTextOpacity = useRef(new Animated.Value(0)).current;
+  const castAnimId = useRef(0);
 
   // Credits animation
   const creditsWidth = useRef(new Animated.Value(COLLAPSED_WIDTH)).current;
@@ -156,6 +167,38 @@ export default function MovieActionRow({
       }).start();
     });
   }, [trailerWidth, trailerTextOpacity]);
+
+  const handleCastFocus = useCallback(() => {
+    const id = ++castAnimId.current;
+    Animated.timing(castWidth, {
+      toValue: EXPANDED_WIDTH,
+      duration: 180,
+      useNativeDriver: false,
+    }).start(() => {
+      if (castAnimId.current !== id) return;
+      Animated.timing(castTextOpacity, {
+        toValue: 1,
+        duration: 120,
+        useNativeDriver: true,
+      }).start();
+    });
+  }, [castWidth, castTextOpacity]);
+
+  const handleCastBlur = useCallback(() => {
+    const id = ++castAnimId.current;
+    Animated.timing(castTextOpacity, {
+      toValue: 0,
+      duration: 100,
+      useNativeDriver: true,
+    }).start(() => {
+      if (castAnimId.current !== id) return;
+      Animated.timing(castWidth, {
+        toValue: COLLAPSED_WIDTH,
+        duration: 150,
+        useNativeDriver: false,
+      }).start();
+    });
+  }, [castWidth, castTextOpacity]);
 
   const handleCreditsFocus = useCallback(() => {
     const id = ++creditsAnimId.current;
@@ -297,6 +340,40 @@ export default function MovieActionRow({
             >
               <Text style={styles.secondaryLabel} numberOfLines={1}>
                 Trailer
+              </Text>
+            </Animated.View>
+          </Pressable>
+        </Animated.View>
+      )}
+
+      {/* Who is in it: the film's cast, full screen */}
+      {!!onCast && (
+        <Animated.View
+          style={[styles.secondaryAnimatedWrapper, { width: castWidth }]}
+        >
+          <Pressable
+            ref={castTileRef}
+            focusable
+            style={({ focused }) => [
+              styles.secondaryButton,
+              focused && styles.secondaryButtonFocused,
+            ]}
+            onFocus={handleCastFocus}
+            onBlur={handleCastBlur}
+            onPress={onCast}
+          >
+            <View style={styles.iconWrapper}>
+              <Ionicons
+                name="people-outline"
+                size={22}
+                color={Colors.dark.whiteText}
+              />
+            </View>
+            <Animated.View
+              style={[styles.labelWrapper, { opacity: castTextOpacity }]}
+            >
+              <Text style={styles.secondaryLabel} numberOfLines={1}>
+                Cast
               </Text>
             </Animated.View>
           </Pressable>
