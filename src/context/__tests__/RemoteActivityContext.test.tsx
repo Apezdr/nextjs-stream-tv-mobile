@@ -148,6 +148,94 @@ describe("RemoteActivityProvider", () => {
       expect(remote.isRemoteActive).toBe(false);
     });
 
+    describe("asked for before Android has reported the key that started the video", () => {
+      // The viewer moved to a button, then pressed play/pause: the last key
+      // reported is the one that moved the focus, and the release of
+      // play/pause comes after the video has started.
+      it("is honoured when that key's release arrives, counted from when it was asked for", () => {
+        press("down");
+        wait(200);
+        act(() => remote.settleActivity(1000));
+        wait(150);
+        key(1, "playPause");
+        wait(849);
+        expect(remote.isRemoteActive).toBe(true);
+        wait(1);
+        expect(remote.isRemoteActive).toBe(false);
+      });
+
+      it("does not count that release when the remote had already gone quiet", () => {
+        // The pause was left alone: the controls went as the video started,
+        // and the release must not bring them back.
+        press("down");
+        wait(USUAL_WAIT_MS);
+        expect(remote.isRemoteActive).toBe(false);
+        act(() => remote.settleActivity(1000));
+        wait(150);
+        key(1, "playPause");
+        expect(remote.isRemoteActive).toBe(false);
+        wait(USUAL_WAIT_MS);
+        expect(remote.isRemoteActive).toBe(false);
+      });
+
+      it("takes the Play key's release the same way", () => {
+        press("right");
+        act(() => remote.settleActivity(1000));
+        wait(100);
+        key(1, "play");
+        wait(900);
+        expect(remote.isRemoteActive).toBe(false);
+      });
+
+      it("lets one such release pass only: the next one counts", () => {
+        press("down");
+        act(() => remote.settleActivity(1000));
+        key(1, "playPause");
+        wait(300);
+        key(1, "playPause");
+        wait(700);
+        expect(remote.isRemoteActive).toBe(true);
+      });
+
+      it("counts a play/pause release that comes later than a press lasts", () => {
+        press("down");
+        act(() => remote.settleActivity(2000));
+        wait(700);
+        key(1, "playPause");
+        wait(1300);
+        expect(remote.isRemoteActive).toBe(true);
+      });
+
+      it("gives way to another key pressed first", () => {
+        press("down");
+        act(() => remote.settleActivity(1000));
+        wait(100);
+        press("right");
+        wait(100);
+        key(1, "playPause");
+        wait(1000);
+        expect(remote.isRemoteActive).toBe(true);
+      });
+
+      it("gives way to activity reported by the app", () => {
+        press("down");
+        act(() => remote.settleActivity(1000));
+        act(() => remote.resetActivityTimer());
+        key(1, "playPause");
+        wait(1000);
+        expect(remote.isRemoteActive).toBe(true);
+      });
+
+      it("keeps the usual wait when no such release comes", () => {
+        press("down");
+        act(() => remote.settleActivity(1000));
+        wait(1000);
+        expect(remote.isRemoteActive).toBe(true);
+        wait(USUAL_WAIT_MS - 1000);
+        expect(remote.isRemoteActive).toBe(false);
+      });
+    });
+
     it("is honoured when the video was started with no key at all", () => {
       // Started from another device: the remote here has reported nothing.
       act(() => remote.settleActivity(1000));

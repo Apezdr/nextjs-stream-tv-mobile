@@ -63,7 +63,10 @@ export function usePauseDim(input: PauseDimInput): boolean {
     return () => clearTimeout(timer);
   }, [intent]);
 
-  return dimmed;
+  // Not paused from the render that ends the pause, before the effect above
+  // has cleared it: what waits for the pause to end (the controls, the
+  // title) must not see the video playing and still paused for a frame.
+  return dimmed && intent !== "clear";
 }
 
 /**
