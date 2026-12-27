@@ -31,11 +31,23 @@ import { isWatchCompleted } from "@/src/utils/watchProgress";
 const PICTURE_REQUEST_WIDTH =
   PixelRatio.getPixelSizeForLayoutSize(EPISODE_CARD_WIDTH);
 
+// The marks are drawn on any picture at all, so none of them leans on the
+// picture for its contrast: each sits on the same dark plate. The progress
+// bar most of all. A blue bar on a see-through track was lost on water and
+// sky, and its unwatched part on snow, where it read as a short dash with
+// nothing to measure it against. Now the watched part is white and the rest
+// a dim grey, both on the plate.
 const CARD_COLORS = {
   blank: "#1c1e22",
   mark: "rgba(16, 17, 20, 0.82)",
-  track: "rgba(255, 255, 255, 0.3)",
+  progress: "#FFFFFF",
+  progressPlate: "rgba(16, 17, 20, 0.88)",
+  progressRest: "rgba(255, 255, 255, 0.3)",
 } as const;
+
+// The bar itself, and the plate's edge around it.
+const PROGRESS_HEIGHT = 4;
+const PROGRESS_PLATE = 2;
 
 export interface EpisodeCardProps {
   episode: TVDeviceEpisode;
@@ -129,8 +141,13 @@ const EpisodeCard = memo(
           ) : null}
 
           {progress !== null ? (
-            <View style={styles.track} testID="episode-card-progress">
-              <View style={[styles.trackFill, { width: `${progress}%` }]} />
+            <View style={styles.progress} testID="episode-card-progress">
+              <View style={styles.progressRest}>
+                <View
+                  style={[styles.progressDone, { width: `${progress}%` }]}
+                  testID="episode-card-progress-done"
+                />
+              </View>
             </View>
           ) : null}
 
@@ -219,6 +236,28 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
   },
+  // Set in from the edges, as the marks above are: the ring of the card in
+  // focus is drawn over the picture's edge and would cover a bar on it.
+  progress: {
+    backgroundColor: CARD_COLORS.progressPlate,
+    borderRadius: PROGRESS_PLATE + PROGRESS_HEIGHT / 2,
+    bottom: 8,
+    left: 8,
+    padding: PROGRESS_PLATE,
+    position: "absolute",
+    right: 8,
+  },
+  progressDone: {
+    backgroundColor: CARD_COLORS.progress,
+    borderRadius: PROGRESS_HEIGHT / 2,
+    height: PROGRESS_HEIGHT,
+  },
+  progressRest: {
+    backgroundColor: CARD_COLORS.progressRest,
+    borderRadius: PROGRESS_HEIGHT / 2,
+    height: PROGRESS_HEIGHT,
+    overflow: "hidden",
+  },
   ring: {
     borderColor: PANEL_COLORS.transparent,
     borderRadius: 8,
@@ -226,22 +265,6 @@ const styles = StyleSheet.create({
   },
   ringFocused: {
     borderColor: PANEL_COLORS.focus,
-  },
-  // Set in from the edges, as the marks above are: the ring of the card in
-  // focus is drawn over the picture's edge and would cover a bar on it.
-  track: {
-    backgroundColor: CARD_COLORS.track,
-    borderRadius: 2,
-    bottom: 8,
-    height: 4,
-    left: 8,
-    overflow: "hidden",
-    position: "absolute",
-    right: 8,
-  },
-  trackFill: {
-    backgroundColor: PANEL_COLORS.applied,
-    height: 4,
   },
 });
 
