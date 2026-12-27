@@ -12,6 +12,9 @@ export const PANEL_COLORS = {
   appliedOnFocus: "#0b63ce",
   badgeBorder: "rgba(255, 255, 255, 0.6)",
   card: "rgba(22, 24, 28, 0.94)",
+  // A window over the picture itself, where a caption may be: it shows
+  // nothing of what it covers.
+  cardSolid: "rgb(22, 24, 28)",
   cardBorder: "rgba(255, 255, 255, 0.14)",
   divider: "rgba(255, 255, 255, 0.14)",
   focus: "#FFFFFF",

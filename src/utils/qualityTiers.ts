@@ -532,7 +532,10 @@ export interface ActiveQualityInput {
 
 // Widths, not heights: a letterboxed 2.39:1 encode of a 4K source is
 // 3840×1608 and still 4K.
-function resolutionClass(size: ActiveVideoTrackFacts["size"]): string | null {
+/** "4K", "1080p", "720p", else the height: by width, as a letterboxed film is. */
+export function resolutionClass(
+  size: ActiveVideoTrackFacts["size"],
+): string | null {
   const width = size?.width ?? 0;
   if (width >= 3200) return "4K";
   if (width >= 1800) return "1080p";
