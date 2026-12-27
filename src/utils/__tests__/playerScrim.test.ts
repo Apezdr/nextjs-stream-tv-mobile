@@ -5,9 +5,11 @@ import {
   PlayerScrimInput,
   SCRIM_GRADIENTS,
   SCRIM_STRENGTH,
+  SCRIM_STRIP,
   pausedNoticeText,
   playerControlsVisible,
   playerScrimState,
+  scrimStripScale,
 } from "../playerScrim";
 
 const state = (input: Partial<PlayerScrimInput>) =>
@@ -208,5 +210,22 @@ describe("the gradients", () => {
     // And the middle is left alone.
     expect(at("top", 0.45)).toBe(0);
     expect(at("bottom", 0.45)).toBe(0);
+  });
+});
+
+describe("scrimStripScale", () => {
+  it("stretches a strip to cover the edge it lies along, and a little more", () => {
+    // The SHIELD's picture is 960 x 540 dp.
+    expect(scrimStripScale(960) * SCRIM_STRIP).toBeGreaterThan(960);
+    expect(scrimStripScale(960) * SCRIM_STRIP).toBeLessThan(960 * 1.05);
+    expect(scrimStripScale(540) * SCRIM_STRIP).toBeGreaterThan(540);
+  });
+
+  it("leaves the strip alone until the picture has a size", () => {
+    expect(scrimStripScale(0)).toBe(1);
+  });
+
+  it("keeps the strip thin: its size is what the drawing's bitmap costs", () => {
+    expect(SCRIM_STRIP).toBeLessThanOrEqual(8);
   });
 });

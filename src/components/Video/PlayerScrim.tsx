@@ -7,6 +7,11 @@
 // Each gradient is a still drawing in a view of its own. Only the views'
 // opacity and position change, on the native thread: a gradient comes in
 // from its edge of the picture as it appears, and goes back as it leaves.
+//
+// A gradient is the same all the way along its edge, so only a thin strip
+// of it is drawn and the strip is stretched over the rest (SCRIM_STRIP).
+// The picture is the same; the drawing no longer costs a bitmap of its
+// full size.
 import { memo, useEffect, useRef } from "react";
 import {
   Animated,
@@ -22,8 +27,10 @@ import {
   SCRIM_GRADIENTS,
   SCRIM_GRADIENT_OUT_MS,
   SCRIM_STRENGTH,
+  SCRIM_STRIP,
   ScrimGradient,
   ScrimStop,
+  scrimStripScale,
 } from "@/src/utils/playerScrim";
 
 const SCRIM_COLOR = "#000000";
@@ -54,25 +61,50 @@ const DIRECTION: Record<
   right: { x1: "0", y1: "0", x2: "1", y2: "0" },
 };
 
-const GradientFill = memo(
-  ({ id, stops }: { id: ScrimGradient; stops: readonly ScrimStop[] }) => (
-    <Svg width="100%" height="100%" preserveAspectRatio="none">
-      <Defs>
-        <LinearGradient id={id} {...DIRECTION[id]}>
-          {stops.map((stop) => (
-            <Stop
-              key={stop.offset}
-              offset={stop.offset}
-              stopColor={SCRIM_COLOR}
-              stopOpacity={stop.opacity}
-            />
-          ))}
-        </LinearGradient>
-      </Defs>
-      <Rect width="100%" height="100%" fill={`url(#${id})`} />
-    </Svg>
-  ),
-);
+interface GradientFillProps {
+  id: ScrimGradient;
+  stops: readonly ScrimStop[];
+  /**
+   * The length of the picture's edge the gradient lies along, in dp: the
+   * picture's width, or its height for the gradient at the right.
+   */
+  span: number;
+}
+
+const GradientFill = memo(({ id, stops, span }: GradientFillProps) => {
+  // The strip sits in the middle of the edge and is stretched both ways.
+  const middle = (span - SCRIM_STRIP) / 2;
+  const scale = scrimStripScale(span);
+  return (
+    <View
+      style={
+        id === "right"
+          ? [styles.stripDown, { top: middle, transform: [{ scaleY: scale }] }]
+          : [
+              styles.stripAcross,
+              { left: middle, transform: [{ scaleX: scale }] },
+            ]
+      }
+      testID={`player-scrim-strip-${id}`}
+    >
+      <Svg width="100%" height="100%" preserveAspectRatio="none">
+        <Defs>
+          <LinearGradient id={id} {...DIRECTION[id]}>
+            {stops.map((stop) => (
+              <Stop
+                key={stop.offset}
+                offset={stop.offset}
+                stopColor={SCRIM_COLOR}
+                stopOpacity={stop.opacity}
+              />
+            ))}
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill={`url(#${id})`} />
+      </Svg>
+    </View>
+  );
+});
 GradientFill.displayName = "GradientFill";
 
 /** Runs `value` to `target`: eased out on the way up, in and out back. */
@@ -141,7 +173,7 @@ const PlayerScrim = memo(({ mode, dim }: PlayerScrimProps) => {
           },
         ]}
       >
-        <GradientFill id="top" stops={SCRIM_GRADIENTS.top.stops} />
+        <GradientFill id="top" stops={SCRIM_GRADIENTS.top.stops} span={width} />
       </Animated.View>
       <Animated.View
         style={[
@@ -155,7 +187,11 @@ const PlayerScrim = memo(({ mode, dim }: PlayerScrimProps) => {
           },
         ]}
       >
-        <GradientFill id="bottom" stops={SCRIM_GRADIENTS.bottom.stops} />
+        <GradientFill
+          id="bottom"
+          stops={SCRIM_GRADIENTS.bottom.stops}
+          span={width}
+        />
       </Animated.View>
       <Animated.View
         style={[
@@ -169,7 +205,11 @@ const PlayerScrim = memo(({ mode, dim }: PlayerScrimProps) => {
           },
         ]}
       >
-        <GradientFill id="episodes" stops={SCRIM_GRADIENTS.episodes.stops} />
+        <GradientFill
+          id="episodes"
+          stops={SCRIM_GRADIENTS.episodes.stops}
+          span={width}
+        />
       </Animated.View>
       <Animated.View
         style={[
@@ -181,7 +221,11 @@ const PlayerScrim = memo(({ mode, dim }: PlayerScrimProps) => {
           },
         ]}
       >
-        <GradientFill id="right" stops={SCRIM_GRADIENTS.right.stops} />
+        <GradientFill
+          id="right"
+          stops={SCRIM_GRADIENTS.right.stops}
+          span={height}
+        />
       </Animated.View>
     </View>
   );
@@ -210,6 +254,20 @@ const styles = StyleSheet.create({
     position: "absolute",
     right: 0,
     top: 0,
+  },
+  // A strip the full height of its gradient, stretched across the picture.
+  stripAcross: {
+    bottom: 0,
+    position: "absolute",
+    top: 0,
+    width: SCRIM_STRIP,
+  },
+  // A strip the full width of its gradient, stretched down the picture.
+  stripDown: {
+    height: SCRIM_STRIP,
+    left: 0,
+    position: "absolute",
+    right: 0,
   },
   top: {
     left: 0,

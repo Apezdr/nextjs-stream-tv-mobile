@@ -150,6 +150,22 @@ export function playerControlsVisible({
 }
 
 /** One stop of a gradient: where along it (0 to 1) and how black. */
+/**
+ * A gradient is the same all the way along its edge of the picture, so it is
+ * drawn as a strip this thick, in dp, and stretched over the rest. The
+ * drawing library keeps a bitmap the size of each drawing: at full size the
+ * four held about 17 MB on a 1080p screen, as strips a few kilobytes.
+ */
+export const SCRIM_STRIP = 4;
+
+/** A strip is stretched a little past both ends, so no seam shows there. */
+const SCRIM_STRIP_OVERSCAN = 1.02;
+
+/** How many times its thickness a strip is stretched to cover `span` dp. */
+export function scrimStripScale(span: number): number {
+  return span > 0 ? (span / SCRIM_STRIP) * SCRIM_STRIP_OVERSCAN : 1;
+}
+
 export interface ScrimStop {
   offset: number;
   opacity: number;
