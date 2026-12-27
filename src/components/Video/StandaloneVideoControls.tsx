@@ -42,11 +42,14 @@ import {
 } from "@/src/constants/subtitleStyles";
 import { useRemoteActivity } from "@/src/context/RemoteActivityContext";
 import { TVDeviceEpisode } from "@/src/data/types/content.types";
+import type { DirectPlayInfo } from "@/src/data/types/directPlay.types";
 import {
   useAudioFormats,
   useStickyForSource,
 } from "@/src/hooks/useAudioFormats";
 import {
+  audioTrackGroupId,
+  effectiveAudioTrack,
   groupAudioTracksByLanguage,
   useAudioTracks,
 } from "@/src/hooks/useAudioTracks";
@@ -64,10 +67,24 @@ import {
   pickDefaultCaptionLabel,
 } from "@/src/utils/autoCaptions";
 import { tvCaptionPlacement } from "@/src/utils/captionPlacement";
+import { hasCredits } from "@/src/utils/credits";
 import {
   EPISODE_OVERLAY_HEIGHT,
   nowPlayingLine,
 } from "@/src/utils/episodeOverlay";
+import {
+  TitleRecord,
+  fileFacts,
+  fileInfoSections,
+  infoCastLines,
+  infoEpisodeLine,
+  infoFactsLine,
+  infoTimeLine,
+  nextEpisodeLabel,
+  nextEpisodeOf,
+  playbackFactsColumns,
+  playingSoundLine,
+} from "@/src/utils/playerInfo";
 import {
   PLAYER_PANEL_INSET,
   PlayerPanelTab,
@@ -81,6 +98,7 @@ import {
   playerScrimState,
 } from "@/src/utils/playerScrim";
 import { QualityTierId, QualityTierOption } from "@/src/utils/qualityTiers";
+import { isAdaptiveStreamURL } from "@/src/utils/streamType";
 import { describeStreamTier } from "@/src/utils/streamUrls";
 
 // How long the controls take to fade in or out.
@@ -146,6 +164,12 @@ interface StandaloneVideoControlsProps {
   isQualitySwitching?: boolean;
   hasQualityDescended?: boolean;
   qualityBadge?: string | null;
+  // The server's record of the playing title and the transcoder's reading
+  // of its file, for the Info tab: the title's facts and cast, the file's
+  // picture and sound beside what is playing, and all that is stored about
+  // the file.
+  titleRecord?: TitleRecord;
+  directPlayInfo?: DirectPlayInfo | null;
 }
 
 // Self-contained video controls that get time data directly from player.
@@ -178,6 +202,8 @@ const StandaloneVideoControls = memo(
     isQualitySwitching = false,
     hasQualityDescended = false,
     qualityBadge = null,
+    titleRecord = null,
+    directPlayInfo = null,
   }: StandaloneVideoControlsProps) => {
     // Get dynamic dimensions
     const { window } = useDimensions();
@@ -1066,13 +1092,90 @@ const StandaloneVideoControls = memo(
       isEpisode && videoInfo?.showTitle ? videoInfo.title : null;
     const infoDescription = videoInfo?.description;
     const hasInfo = !!videoInfo;
+    // The Info tab's lines (src/utils/playerInfo.ts). Each is a string or a
+    // short list rebuilt only when what it says changes: the time line once
+    // a minute, the rest with the title, the file or the settings in effect.
+    const infoEpisode = isEpisode
+      ? infoEpisodeLine({
+          seasonNumber,
+          episodeNumber: currentEpisodeNumber,
+          title: infoSubheading,
+        })
+      : null;
+    const infoFacts = useMemo(
+      () => infoFactsLine(titleRecord, { isEpisode }),
+      [titleRecord, isEpisode],
+    );
+    const infoTime = infoTimeLine({
+      positionSeconds: currentTime,
+      durationSeconds: duration,
+      playing: isPlaying,
+      now: new Date(),
+    });
+    const infoCast = useMemo(() => infoCastLines(titleRecord), [titleRecord]);
+    // What is playing, in the badge's words and the Audio tab's, beside
+    // what the file is. A source that is not a stream is the file itself.
+    const playingAudioTrack = effectiveAudioTrack(
+      selectedAudioTrack,
+      availableAudioTracks,
+    );
+    const playingSound = playingSoundLine(
+      playingAudioTrack,
+      formatOptions.find(
+        (option) => option.groupId === audioTrackGroupId(playingAudioTrack),
+      )?.label,
+    );
+    const playsTheFile = !!videoURL && !isAdaptiveStreamURL(videoURL);
+    const infoPlayback = useMemo(
+      () =>
+        playbackFactsColumns(
+          {
+            picture: deliveryBadge,
+            sound: playingSound,
+            isOriginal: playsTheFile,
+          },
+          fileFacts(titleRecord, directPlayInfo),
+        ),
+      [deliveryBadge, playingSound, playsTheFile, titleRecord, directPlayInfo],
+    );
+    const infoFile = useMemo(
+      () => fileInfoSections(titleRecord, directPlayInfo),
+      [titleRecord, directPlayInfo],
+    );
+    const titleCredits = titleRecord?.credits;
+    const infoCredits = hasCredits(titleCredits) ? titleCredits : null;
+    // The season's next episode: chosen here as it is in the overlay.
+    const nextEpisode = hasSeason
+      ? nextEpisodeOf(episodes, currentEpisodeNumber)
+      : null;
+    const handleUpNext = useCallback(() => {
+      if (!nextEpisode || isEpisodeSwitching || !onEpisodeSelect) return;
+      setPanelTab(null);
+      resetActivityTimer();
+      onEpisodeSelect(nextEpisode);
+      // Back to the SeekBar, as after a choice in the overlay.
+      requestAnimationFrame(() => {
+        seekBarRef.current?.focus();
+      });
+    }, [nextEpisode, isEpisodeSwitching, onEpisodeSelect, resetActivityTimer]);
+    const upNextLabel =
+      nextEpisode && onEpisodeSelect ? nextEpisodeLabel(nextEpisode) : null;
     const infoPanel = useMemo<InfoTabProps | null>(
       () =>
         hasInfo
           ? {
               heading: infoHeading,
-              subheading: infoSubheading,
+              subheading: isEpisode ? infoEpisode : infoSubheading,
+              facts: infoFacts,
+              time: infoTime,
               description: infoDescription,
+              cast: infoCast,
+              playback: infoPlayback,
+              upNext: upNextLabel
+                ? { label: upNextLabel, onPress: handleUpNext }
+                : null,
+              fileInfo: infoFile,
+              credits: infoCredits,
               onMoreDetails: onInfoPress ? handleMoreDetails : undefined,
               onRestart: handleRestart,
             }
@@ -1081,7 +1184,17 @@ const StandaloneVideoControls = memo(
         hasInfo,
         infoHeading,
         infoSubheading,
+        isEpisode,
+        infoEpisode,
+        infoFacts,
+        infoTime,
         infoDescription,
+        infoCast,
+        infoPlayback,
+        upNextLabel,
+        handleUpNext,
+        infoFile,
+        infoCredits,
         onInfoPress,
         handleMoreDetails,
         handleRestart,

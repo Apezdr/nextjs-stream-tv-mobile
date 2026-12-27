@@ -1124,6 +1124,8 @@ export default function WatchPage() {
           isQualitySwitching={quality.isSwitching}
           hasQualityDescended={quality.hasDescended}
           qualityBadge={qualityBadge}
+          titleRecord={effectiveVideoData}
+          directPlayInfo={directPlayInfo}
           episodes={params.type === "tv" ? episodes : undefined}
           seasonNumber={params.type === "tv" ? currentSeasonNumber : undefined}
           currentEpisodeNumber={effectiveEpisodeNumber}

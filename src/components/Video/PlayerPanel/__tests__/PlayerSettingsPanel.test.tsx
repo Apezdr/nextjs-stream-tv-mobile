@@ -31,6 +31,7 @@ import {
   SUBTITLE_BACKGROUND_OPTIONS,
   SUBTITLE_STYLES,
 } from "@/src/constants/subtitleStyles";
+import type { Credits } from "@/src/data/types/content.types";
 import { AudioFormatOption } from "@/src/hooks/useAudioFormats";
 import { useCaptionGenerationStore } from "@/src/stores/captionGenerationStore";
 import { PlayerPanelTab } from "@/src/utils/playerPanel";
@@ -923,42 +924,135 @@ describe("the player's settings panel", () => {
   });
 
   describe("info", () => {
-    const passages = (root: ReactTestInstance) =>
+    /** The tab's text: the blocks the focus reads it by. */
+    const blocks = (root: ReactTestInstance) =>
       pressables(root).filter((node) =>
-        String(node.props.testID).startsWith("info-passage-"),
+        String(node.props.testID).startsWith("info-"),
       );
+    const EPISODE = {
+      subheading: "S1 · E3 · Welcome to Widow's Bay!",
+      facts: "Mar 12, 2024 · TV-MA · 48 min · Drama · Mystery",
+      time: "31 min left · Ends at 10:42 PM",
+    };
+    const PLAYBACK = [
+      {
+        heading: "Playing",
+        picture: "Auto · 1080p · HDR",
+        sound: "English · Dolby Digital+ 5.1",
+      },
+      {
+        heading: "Original file",
+        picture: "4K · Dolby Vision · HEVC 10-bit",
+        sound: "English · TrueHD 7.1 · 3 tracks",
+      },
+    ];
+    const FILE_INFO = [
+      {
+        title: "File",
+        rows: [
+          { label: "Container", value: "MKV" },
+          { label: "Size", value: "58.2 GB" },
+        ],
+      },
+      { title: "Video", rows: [{ label: "Codec", value: "HEVC" }] },
+    ];
+    const CREDITS: Credits = {
+      schemaVersion: 1,
+      entries: [
+        {
+          id: "film",
+          scope: "title",
+          assets: [{ id: "film", kind: "film" }],
+          work: "Sintel",
+          author: "Blender Foundation",
+          license: "CC BY 3.0",
+        },
+      ],
+    };
+    const openInfo = (info: Partial<InfoTabProps> = {}) =>
+      open((props) => ({ openTab: "info", info: { ...props.info, ...info } }));
 
     it("names what is playing and draws the synopsis word for word", () => {
-      const { root } = open({ openTab: "info" });
-      expect(lines(root)).toEqual(
-        expect.arrayContaining(["Widow's Bay", "Welcome to Widow's Bay!"]),
-      );
-      expect(passages(root).map((node) => lines(node)[0])).toEqual([
+      const { root } = openInfo();
+      expect(lines(row(root, "info-head"))).toEqual([
+        "Widow's Bay",
+        "Welcome to Widow's Bay!",
         "A newcomer arrives in a town that is not on any map.",
+      ]);
+      expect(lines(row(root, "info-passage-1"))).toEqual([
         "Licensed under CC BY 3.0.",
       ]);
     });
 
-    it("leaves a synopsis that fits alone, so DOWN goes straight to the rows", () => {
-      const { root } = open({ openTab: "info" });
+    it("says the episode's numbers, the facts and what is left under the title", () => {
+      const { root } = openInfo(EPISODE);
+      expect(lines(row(root, "info-head")).slice(0, 4)).toEqual([
+        "Widow's Bay",
+        EPISODE.subheading,
+        EPISODE.facts,
+        EPISODE.time,
+      ]);
+    });
+
+    it("lists who is in it, then what is playing beside what the file is", () => {
+      const { root } = openInfo({
+        cast: ["Cast: Matthew Rhys, Stephen Root +18", "Guests: Kate O'Flynn"],
+        playback: PLAYBACK,
+      });
+      expect(lines(row(root, "info-details"))).toEqual([
+        "Cast: Matthew Rhys, Stephen Root +18",
+        "Guests: Kate O'Flynn",
+        "Playing",
+        "Original file",
+        "Auto · 1080p · HDR",
+        "4K · Dolby Vision · HEVC 10-bit",
+        "English · Dolby Digital+ 5.1",
+        "English · TrueHD 7.1 · 3 tracks",
+      ]);
+    });
+
+    it("marks what one side of the comparison cannot say, and drops a line neither can", () => {
+      const { root } = openInfo({
+        playback: [
+          { heading: "Playing", picture: "Auto · 1080p", sound: null },
+          { heading: "Original file", picture: null, sound: null },
+        ],
+      });
+      expect(lines(row(root, "info-details"))).toEqual([
+        "Playing",
+        "Original file",
+        "Auto · 1080p",
+        "–",
+      ]);
+    });
+
+    it("draws no cast or playback block for a title that has neither", () => {
+      const { root } = openInfo({ cast: [], playback: [] });
+      expect(blocks(root).map(nameOf)).toEqual(["info-head", "info-passage-1"]);
+    });
+
+    it("leaves a tab that fits alone, so DOWN goes straight to the rows", () => {
+      const { root } = openInfo({ cast: ["Cast: Matthew Rhys"] });
       measure(root, 376, 220);
-      expect(passages(root).map((node) => node.props.focusable)).toEqual([
+      expect(blocks(root).map((node) => node.props.focusable)).toEqual([
+        false,
         false,
         false,
       ]);
       expect(listEntryName(root)).toBe("More details");
     });
 
-    it("lets the focus walk down a synopsis that does not fit", () => {
+    it("lets the focus walk down a tab that does not fit", () => {
       // A remote cannot scroll text: the focus moving down it is what
       // brings the rest into view.
-      const { root } = open({ openTab: "info" });
+      const { root } = openInfo({ cast: ["Cast: Matthew Rhys"] });
       measure(root, 376, 900);
-      expect(passages(root).map((node) => node.props.focusable)).toEqual([
+      expect(blocks(root).map((node) => node.props.focusable)).toEqual([
+        true,
         true,
         true,
       ]);
-      expect(listEntryName(root)).toBe("info-passage-0");
+      expect(listEntryName(root)).toBe("info-head");
       // Reading is not choosing: nothing asks for the focus.
       expect(takingFocus(root)).toEqual(["Info"]);
     });
@@ -967,10 +1061,112 @@ describe("the player's settings panel", () => {
       const { root } = open({ openTab: "quality" });
       measure(root, 376, 900);
       focusTab(root, "Info");
-      expect(passages(root).map((node) => node.props.focusable)).toEqual([
+      expect(blocks(root).map((node) => node.props.focusable)).toEqual([
         false,
         false,
       ]);
+    });
+
+    it("orders the rows: next episode, the file, credits, the title's page, restart", () => {
+      const { root } = openInfo({
+        upNext: { label: "Next: E4 · Lodging", onPress: jest.fn() },
+        fileInfo: FILE_INFO,
+        credits: CREDITS,
+      });
+      expect(
+        rowNames(root).filter((name) => !name.startsWith("info-")),
+      ).toEqual([
+        "Next: E4 · Lodging",
+        "File information",
+        "Credits & licenses",
+        "More details",
+        "Restart from beginning",
+      ]);
+      expect(listEntryName(root)).toBe("Next: E4 · Lodging");
+    });
+
+    it("plays the next episode from its row", () => {
+      const onPress = jest.fn();
+      const { root } = openInfo({
+        upNext: { label: "Next: E4 · Lodging", onPress },
+      });
+      press(root, "Next: E4 · Lodging");
+      expect(onPress).toHaveBeenCalledTimes(1);
+    });
+
+    it("has no row for what the title does not have", () => {
+      const { root } = openInfo({
+        upNext: null,
+        fileInfo: [],
+        credits: { schemaVersion: 1, entries: [] },
+      });
+      expect(
+        rowNames(root).filter((name) => !name.startsWith("info-")),
+      ).toEqual(["More details", "Restart from beginning"]);
+    });
+
+    describe("popups", () => {
+      const popups = (root: ReactTestInstance) =>
+        root
+          .findAll(
+            (node) =>
+              typeof node.type === "string" &&
+              String(node.props.testID).startsWith("info-popup-"),
+          )
+          .map((node) => node.props.testID);
+      /** BACK in the window that is on top. */
+      const backFromPopup = (root: ReactTestInstance) =>
+        act(() => named(root, "Modal").pop()?.props.onRequestClose());
+
+      it("opens the file's details beside the panel, a section to a block", () => {
+        const { root, calls } = openInfo({
+          heading: "Widow's Bay",
+          ...EPISODE,
+          fileInfo: FILE_INFO,
+        });
+        expect(popups(root)).toEqual([]);
+        press(root, "File information");
+        expect(popups(root)).toEqual(["info-popup-file"]);
+        const [popup] = root.findAllByProps({ testID: "info-popup-file" });
+        expect(lines(popup).slice(0, 2)).toEqual([
+          "File information",
+          `Widow's Bay · ${EPISODE.subheading}`,
+        ]);
+        expect(lines(row(root, "file-info-block-0"))).toEqual([
+          "File",
+          "Container",
+          "MKV",
+          "Size",
+          "58.2 GB",
+        ]);
+        expect(lines(row(root, "file-info-block-1"))).toEqual([
+          "Video",
+          "Codec",
+          "HEVC",
+        ]);
+        // The window opens with the focus on its first block.
+        expect(takingFocus(popup)).toEqual(["file-info-block-0"]);
+        // The panel stays open under it, and BACK closes the window alone.
+        backFromPopup(root);
+        expect(popups(root)).toEqual([]);
+        expect(calls.onClose).not.toHaveBeenCalled();
+        expect(() => row(root, "File information")).not.toThrow();
+      });
+
+      it("opens the title's credits without leaving the player", () => {
+        const { root, calls } = openInfo({ credits: CREDITS });
+        press(root, "Credits & licenses");
+        expect(popups(root)).toEqual(["info-popup-credits"]);
+        const [popup] = root.findAllByProps({ testID: "info-popup-credits" });
+        expect(lines(popup)).toEqual(
+          expect.arrayContaining(["Credits & licenses", "Sintel"]),
+        );
+        expect(takingFocus(popup)).toHaveLength(1);
+        backFromPopup(root);
+        expect(popups(root)).toEqual([]);
+        expect(calls.onMoreDetails).not.toHaveBeenCalled();
+        expect(calls.onClose).not.toHaveBeenCalled();
+      });
     });
 
     it("asks for the title's page from More details", () => {

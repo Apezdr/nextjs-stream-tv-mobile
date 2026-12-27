@@ -234,6 +234,16 @@ function languageName(language: string, track: AudioTrack): string {
   return LANGUAGE_NAMES[language] ?? track.label ?? track.language ?? "Unknown";
 }
 
+/**
+ * A language tag as the audio rows name it ("en-US" is "English"), or null
+ * for one with no name here or no language at all.
+ */
+export function audioLanguageName(
+  language: string | null | undefined,
+): string | null {
+  return LANGUAGE_NAMES[normalizeLanguageTag(language)] ?? null;
+}
+
 // The commentary row is named by the track's own title when that title says
 // what it is ("English [Commentary]"); a track flagged only by the server's
 // verdict gets a generic name.
@@ -260,7 +270,7 @@ const CONTAINER_CODEC_NAMES: [RegExp, string][] = [
   [/raw|pcm/i, "PCM"],
 ];
 
-function channelLabel(channels: number | null | undefined): string {
+export function channelLabel(channels: number | null | undefined): string {
   if (channels == null) return "";
   if (channels >= 8) return "7.1";
   if (channels >= 6) return "5.1";
