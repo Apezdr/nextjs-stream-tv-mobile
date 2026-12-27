@@ -41,6 +41,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -75,6 +77,7 @@ import {
   adjacentPanelTab,
   availablePanelTabs,
   latchPanelTabs,
+  panelListFade,
   resolvePanelTab,
 } from "@/src/utils/playerPanel";
 
@@ -167,6 +170,32 @@ const OpenPanel = ({
   } | null>(null);
   const listOverflows =
     listRoom > 0 && listSize?.key === listKey && listSize.height > listRoom + 1;
+
+  // How far the open list is scrolled, for the fade at its ends.
+  const [listOffset, setListOffset] = useState<{
+    key: string;
+    offset: number;
+  } | null>(null);
+  const handleListScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const offset = Math.round(event.nativeEvent.contentOffset.y);
+      setListOffset((last) =>
+        last?.key === listKey && last.offset === offset
+          ? last
+          : { key: listKey, offset },
+      );
+    },
+    [listKey],
+  );
+  const listFade = useMemo(
+    () =>
+      panelListFade(
+        listRoom,
+        listSize?.key === listKey ? listSize.height : 0,
+        listOffset?.key === listKey ? listOffset.offset : 0,
+      ),
+    [listRoom, listSize, listOffset, listKey],
+  );
 
   const [entryNode, setEntryNode] = useState<View | null>(null);
   const [tabNodes, setTabNodes] = useState<
@@ -358,6 +387,12 @@ const OpenPanel = ({
               <ScrollView
                 key={listKey}
                 showsVerticalScrollIndicator={false}
+                // A list taller than the panel fades out at an end it
+                // continues past, and a row brought into view by the focus
+                // stops clear of the fade (Android).
+                fadingEdgeLength={listFade}
+                onScroll={handleListScroll}
+                scrollEventThrottle={32}
                 contentContainerStyle={styles.list}
                 onLayout={(event) =>
                   setListRoom(event.nativeEvent.layout.height)
@@ -473,9 +508,10 @@ const styles = StyleSheet.create({
   // The card sits at the top right and is as tall as what it holds, up to
   // the height of the picture less the margins; past that its list scrolls.
   // The header keeps its place as the tabs change; the bottom edge moves.
+  // Nothing is drawn around it: the player darkens the picture under the
+  // captions (pictureDimOpacity), which a backdrop here would grey out.
   backdrop: {
     alignItems: "flex-end",
-    backgroundColor: PANEL_COLORS.backdrop,
     flex: 1,
     padding: PLAYER_PANEL_MARGIN,
   },

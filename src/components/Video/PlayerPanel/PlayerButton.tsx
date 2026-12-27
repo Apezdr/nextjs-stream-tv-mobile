@@ -11,7 +11,7 @@ import { PANEL_COLORS } from "./PanelRow";
 
 const BUTTON_COLORS = {
   background: "rgba(20, 22, 26, 0.72)",
-  border: "rgba(255, 255, 255, 0.22)",
+  border: "rgba(255, 255, 255, 0.16)",
 } as const;
 
 interface PlayerButtonProps {
@@ -75,7 +75,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: BUTTON_COLORS.background,
     borderColor: BUTTON_COLORS.border,
-    borderRadius: 8,
+    borderRadius: 10,
     borderWidth: 1,
     flexDirection: "row",
     gap: 8,

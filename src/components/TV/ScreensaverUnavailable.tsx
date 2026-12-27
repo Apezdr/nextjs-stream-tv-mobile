@@ -8,11 +8,23 @@ import { Animated, StyleSheet, Text, type ViewStyle } from "react-native";
  * it is dim grey rather than white, and it fades out and reappears in a
  * different corner every MOVE_INTERVAL_MS with a small random offset, the
  * same idea the screensaver uses for its instruction text.
+ *
+ * The TV player shows the same notice over a pause that has been left alone
+ * until its controls went (StandaloneVideoControls), with its own words. It
+ * keeps to the top corners there: the captions are at the bottom.
  */
 const INSET = 72;
 const MOVE_INTERVAL_MS = 20_000;
 const JITTER_PX = 24;
 const FADE_MS = 600;
+/** Height of the two lines, with room to spare for a font that sets taller. */
+const TEXT_HEIGHT = 64;
+
+/**
+ * How far down the picture the notice can reach from a top corner, for what
+ * is drawn below it to keep clear.
+ */
+export const NOTICE_TOP_REACH = INSET + JITTER_PX + TEXT_HEIGHT;
 
 const CORNERS: ViewStyle[] = [
   { top: INSET, left: INSET, alignItems: "flex-start" },
@@ -26,12 +38,17 @@ const jitter = () => Math.round((Math.random() * 2 - 1) * JITTER_PX);
 interface ScreensaverUnavailableProps {
   title?: string;
   subtitle?: string;
+  /** The corners it visits: all four, or the two at the top. */
+  corners?: "all" | "top";
 }
 
 function ScreensaverUnavailableComponent({
   title = "Screensaver content unavailable",
   subtitle = "Retrying automatically…",
+  corners = "all",
 }: ScreensaverUnavailableProps) {
+  // The top corners are the first two of the list.
+  const cornerCount = corners === "top" ? 2 : CORNERS.length;
   const [corner, setCorner] = useState(0);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const opacity = useRef(new Animated.Value(0)).current;
@@ -47,7 +64,7 @@ function ScreensaverUnavailableComponent({
     fade(1);
     const timer = setInterval(() => {
       fade(0, () => {
-        setCorner((c) => (c + 1) % CORNERS.length);
+        setCorner((c) => (c + 1) % cornerCount);
         setOffset({ x: jitter(), y: jitter() });
         fade(1);
       });
@@ -57,14 +74,14 @@ function ScreensaverUnavailableComponent({
       clearInterval(timer);
       opacity.stopAnimation();
     };
-  }, [opacity]);
+  }, [opacity, cornerCount]);
 
   return (
     <Animated.View
       pointerEvents="none"
       style={[
         styles.notice,
-        CORNERS[corner],
+        CORNERS[corner % cornerCount],
         {
           opacity,
           transform: [{ translateX: offset.x }, { translateY: offset.y }],

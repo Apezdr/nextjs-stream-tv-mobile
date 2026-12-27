@@ -108,7 +108,7 @@ export function fileTierWithholdReason(
       ? !advertised.includes(dvProfile)
       : dvProfile === 7;
     if (unsupported) {
-      return `Dolby Vision profile ${dvProfile} can't be direct-played on this device.`;
+      return `This device doesn't support Direct Play for Dolby Vision profile ${dvProfile}.`;
     }
   }
 
@@ -206,12 +206,12 @@ const TIER_LABEL: Record<QualityTierId, string> = {
   transcode: "Transcoded only",
 };
 
+// In a viewer's words: what the choice gives them, not how it is delivered.
 const TIER_DESCRIPTION: Record<QualityTierId, string> = {
-  auto: "Adapts to your connection, up to the original video when it fits.",
-  original: "The original video, pinned. Server-picked audio.",
-  directplay: "The untouched file with every original audio track.",
-  transcode:
-    "The server's transcoded ladder only. Lowest bandwidth, most compatible.",
+  auto: "Automatically adjusts quality to your connection.",
+  original: "Keeps original video quality with server-selected audio.",
+  directplay: "Plays the original file with all available audio tracks.",
+  transcode: "Uses converted video for improved compatibility.",
 };
 
 function row(id: QualityTierId, unavailableReason?: string): QualityTierOption {

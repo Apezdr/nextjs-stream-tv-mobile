@@ -273,6 +273,24 @@ describe("SubtitlePlayer beside the controls", () => {
     expect(styleOf("subtitle-container").bottom).toBeUndefined();
   });
 
+  describe("while the title stays after the controls", () => {
+    // The title row is still there; the seek bar is not.
+    const TITLE = { top: 92, bottom: 0 };
+
+    it("draws a caption at the bottom as if nothing were on screen", async () => {
+      await draw({ controlsInset: TITLE });
+      expect(styleOf("subtitle-container").bottom).toBe(50);
+      expect(styleOf("subtitle-text").paddingVertical).toBeUndefined();
+    });
+
+    it("keeps a caption placed at the top below the title row", async () => {
+      cueAt("top");
+      await draw({ controlsInset: TITLE });
+      expect(styleOf("subtitle-container").top).toBe(92);
+      expect(styleOf("subtitle-text").paddingVertical).toBe(8);
+    });
+  });
+
   it("leaves a caption placed in the middle of the picture alone", async () => {
     cueAt("middle");
     await draw({ controlsInset: CONTROLS });

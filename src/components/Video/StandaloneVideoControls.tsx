@@ -11,6 +11,7 @@ import {
   Text,
   Pressable,
   Animated,
+  Platform,
   TVFocusGuideView,
   type LayoutChangeEvent,
 } from "react-native";
@@ -24,9 +25,14 @@ import PlayerSettingsPanel, {
   PLAYER_PANEL_TABS,
 } from "./PlayerPanel/PlayerSettingsPanel";
 import { QualityTabProps } from "./PlayerPanel/QualityTab";
+import PlayerScrim from "./PlayerScrim";
 import SeekBar, { type PlayerState, type SeekBarRef } from "./SeekBar";
 import SubtitlePlayer from "./SubtitlePlayer";
 
+import {
+  NOTICE_TOP_REACH,
+  ScreensaverUnavailable,
+} from "@/src/components/TV/ScreensaverUnavailable";
 import {
   SubtitleStyle,
   SUBTITLE_STYLES,
@@ -45,24 +51,40 @@ import {
 } from "@/src/hooks/useAudioTracks";
 import { useDimensions } from "@/src/hooks/useDimensions";
 import {
-  PAUSE_DIM_IN_MS,
-  PAUSE_DIM_OPACITY,
-  PAUSE_DIM_OUT_MS,
   usePauseDim,
+  usePauseIdleStage,
+  usePauseResume,
 } from "@/src/hooks/usePauseDim";
+import { usePlayerOpening } from "@/src/hooks/usePlayerOpening";
+import { useTitleLinger } from "@/src/hooks/useTitleLinger";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
 import {
   captionButtonLabel,
   pickDefaultCaptionLabel,
 } from "@/src/utils/autoCaptions";
 import { tvCaptionPlacement } from "@/src/utils/captionPlacement";
-import { PLAYER_PANEL_INSET, PlayerPanelTab } from "@/src/utils/playerPanel";
+import {
+  PLAYER_PANEL_INSET,
+  PlayerPanelTab,
+  formatDeliveryBadge,
+} from "@/src/utils/playerPanel";
+import {
+  RESUME_CONTROLS_MS,
+  SCRIM_GRADIENT_OUT_MS,
+  pausedNoticeText,
+  playerControlsVisible,
+  playerScrimState,
+} from "@/src/utils/playerScrim";
 import { QualityTierId, QualityTierOption } from "@/src/utils/qualityTiers";
 import { describeStreamTier } from "@/src/utils/streamUrls";
 
 // How long the controls take to fade in or out.
-const CONTROLS_FADE_MS = 300;
-const PAUSE_DIM_COLOR = "#000000";
+/** What a pause left alone says once the controls have gone. */
+const PAUSED_NOTICE = pausedNoticeText(Platform.isTVOS);
+
+/** The controls come in a little slower than they go. */
+const CONTROLS_FADE_IN_MS = 200;
+const CONTROLS_FADE_OUT_MS = 180;
 
 interface StandaloneVideoControlsProps {
   player: VideoPlayer; // expo-video player instance
@@ -153,6 +175,8 @@ const StandaloneVideoControls = memo(
       isRemoteActive,
       // isUserInteracting,
       resetActivityTimer,
+      settleActivity,
+      clearActivity,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,
@@ -386,13 +410,54 @@ const StandaloneVideoControls = memo(
       }
     }, [status, isEpisodeSwitching, duration]);
 
-    // Create animated value for opacity
-    const fadeAnim = useRef(new Animated.Value(1)).current;
+    // The key press that opened this screen still counts as remote activity
+    // for a few seconds. It was not meant for these controls, so it is
+    // forgotten as they appear: they come up only for a key pressed here.
+    // Until the provider has caught up, its answer is not taken.
+    const [entryActivity, setEntryActivity] = useState(overlayMode);
+    useEffect(() => {
+      if (!overlayMode) return;
+      clearActivity();
+      setEntryActivity(false);
+    }, [overlayMode, clearActivity]);
+    const remoteActive = isRemoteActive && !entryActivity;
+
+    // A title that has just been opened is not paused: it is loading. The
+    // controls stay away and the title is the introduction (see
+    // usePlayerOpening, and useTitleLinger below).
+    const opening =
+      usePlayerOpening({ isPlaying, status, isEpisodeSwitching }) &&
+      overlayMode;
+
+    // What counts as paused is in usePauseDim: not loading, a skip or a
+    // rebuffer. A pause left alone goes through stages, and at the last the
+    // controls are put away with the picture almost dark.
+    const pauseDimmed = usePauseDim({ isPlaying, status, isEpisodeSwitching });
+    const idleStage = usePauseIdleStage(pauseDimmed, remoteActive);
+    // Pressing play is the end of what the remote was picked up for: the
+    // controls go about a second later, not after the usual five. Another
+    // key press in that second keeps them, as any key press does.
+    usePauseResume(pauseDimmed, isPlaying, () =>
+      settleActivity(RESUME_CONTROLS_MS),
+    );
 
     // The controls show while the remote is in use or the video is paused,
     // and make way for the settings panel while it is open.
-    const controlsVisible = !panelOpen && (isRemoteActive || !isPlaying);
-    // They fade out over CONTROLS_FADE_MS. Captions keep clear of them until
+    const controlsVisible = playerControlsVisible({
+      panelOpen,
+      isRemoteActive: remoteActive,
+      isPlaying,
+      idleStage,
+      opening,
+    });
+    // Their opacity. It starts where they start: a title being opened must
+    // not flash them before the first effect has run.
+    const fadeAnimRef = useRef<Animated.Value | null>(null);
+    if (fadeAnimRef.current === null) {
+      fadeAnimRef.current = new Animated.Value(controlsVisible ? 1 : 0);
+    }
+    const fadeAnim = fadeAnimRef.current;
+    // They fade out over CONTROLS_FADE_OUT_MS. Captions keep clear of them until
     // they are gone, and move back only then.
     const [controlsLingering, setControlsLingering] = useState(false);
     useEffect(() => {
@@ -402,28 +467,84 @@ const StandaloneVideoControls = memo(
       }
       const timer = setTimeout(
         () => setControlsLingering(false),
-        CONTROLS_FADE_MS,
+        CONTROLS_FADE_OUT_MS,
       );
       return () => clearTimeout(timer);
     }, [controlsVisible]);
-
-    // A paused picture is darkened, under the captions, the controls and
-    // the settings panel alike (see usePauseDim for what counts as paused).
-    const pauseDimmed = usePauseDim({ isPlaying, status, isEpisodeSwitching });
-    const pauseDimAnim = useRef(new Animated.Value(0)).current;
-    useEffect(() => {
-      Animated.timing(pauseDimAnim, {
-        toValue: pauseDimmed ? PAUSE_DIM_OPACITY : 0,
-        duration: pauseDimmed ? PAUSE_DIM_IN_MS : PAUSE_DIM_OUT_MS,
-        useNativeDriver: true,
-      }).start();
-    }, [pauseDimmed, pauseDimAnim]);
 
     const hasEpisodeCarousel =
       duration > 0 &&
       videoInfo?.type === "tv" &&
       !!episodes &&
       episodes.length > 0;
+
+    // The title is on screen without the controls at two moments
+    // (useTitleLinger). After a pause it outlasts them: once the viewer has
+    // pressed play and the rest has gone, the logo and the episode's name
+    // stay where they are for a few seconds, then fade. And a title that is
+    // being opened shows them alone, as its introduction, until the video
+    // has played for those same few seconds.
+    const titleLingering = useTitleLinger({
+      enabled:
+        overlayMode &&
+        !isEpisodeSwitching &&
+        !!(videoInfo?.logo || videoInfo?.title || videoInfo?.showTitle),
+      paused: pauseDimmed,
+      isPlaying,
+      controlsVisible,
+      panelOpen,
+      opening,
+    });
+    const titleVisible = controlsVisible || titleLingering;
+    // The title has its own fade for that. With the controls it comes and
+    // goes at their pace; left by itself it goes with the gradient behind
+    // it, which is slower. As an introduction it fades in.
+    const titleAnimRef = useRef<Animated.Value | null>(null);
+    if (titleAnimRef.current === null) {
+      titleAnimRef.current = new Animated.Value(
+        titleVisible && !opening ? 1 : 0,
+      );
+    }
+    const titleAnim = titleAnimRef.current;
+    const wasTitleLingering = useRef(false);
+    // On screen, its fade out included: top captions keep below it.
+    const [titleOnScreen, setTitleOnScreen] = useState(titleVisible);
+    useEffect(() => {
+      const lingered = wasTitleLingering.current;
+      wasTitleLingering.current = titleLingering;
+      const duration = titleVisible
+        ? CONTROLS_FADE_IN_MS
+        : lingered
+          ? SCRIM_GRADIENT_OUT_MS
+          : CONTROLS_FADE_OUT_MS;
+      Animated.timing(titleAnim, {
+        toValue: titleVisible ? 1 : 0,
+        duration,
+        useNativeDriver: true,
+      }).start();
+      if (titleVisible) {
+        setTitleOnScreen(true);
+        return;
+      }
+      const timer = setTimeout(() => setTitleOnScreen(false), duration);
+      return () => clearTimeout(timer);
+    }, [titleVisible, titleLingering, titleAnim]);
+
+    // What is drawn over the picture for the controls to be read against,
+    // and how far a paused picture is dimmed (src/utils/playerScrim.ts).
+    const [episodesOpen, setEpisodesOpen] = useState(false);
+    const scrim = playerScrimState({
+      controlsVisible,
+      panelOpen,
+      episodesOpen: episodesOpen && hasEpisodeCarousel,
+      paused: pauseDimmed,
+      idleStage,
+      titleLingering,
+    });
+
+    // A pause left alone until the controls went: a dim notice says how to
+    // go on (see the notice below).
+    const pausedNoticeShown = overlayMode && scrim.mode === "idle";
 
     // Where the controls are, for the captions to keep clear of them. All
     // three are in dp from the top of the picture, which the overlay fills.
@@ -451,6 +572,8 @@ const StandaloneVideoControls = memo(
         overlayMode
           ? tvCaptionPlacement({
               controlsOnScreen: controlsVisible || controlsLingering,
+              titleOnScreen,
+              noticeBottom: pausedNoticeShown ? NOTICE_TOP_REACH : 0,
               panelInset: panelOpen ? PLAYER_PANEL_INSET : 0,
               pictureHeight,
               topBarBottom,
@@ -461,6 +584,8 @@ const StandaloneVideoControls = memo(
         overlayMode,
         controlsVisible,
         controlsLingering,
+        titleOnScreen,
+        pausedNoticeShown,
         panelOpen,
         pictureHeight,
         topBarBottom,
@@ -486,7 +611,7 @@ const StandaloneVideoControls = memo(
       const shouldShow = controlsVisible;
       Animated.timing(fadeAnim, {
         toValue: shouldShow ? 1 : 0,
-        duration: CONTROLS_FADE_MS,
+        duration: shouldShow ? CONTROLS_FADE_IN_MS : CONTROLS_FADE_OUT_MS,
         useNativeDriver: true,
       }).start();
 
@@ -764,6 +889,8 @@ const StandaloneVideoControls = memo(
         selectAutomatic,
       ],
     );
+    // One way of writing the badge, on the title row and in the panel.
+    const deliveryBadge = formatDeliveryBadge(qualityBadge);
     const qualityPanel = useMemo<QualityTabProps | null>(
       () =>
         qualityButtonVisible && qualityTiers && onSelectQualityTier
@@ -773,7 +900,7 @@ const StandaloneVideoControls = memo(
               onSelectTier: onSelectQualityTier,
               isSwitching: isQualitySwitching,
               hasDescended: hasQualityDescended,
-              nowPlaying: qualityBadge,
+              nowPlaying: deliveryBadge,
             }
           : null,
       [
@@ -783,7 +910,7 @@ const StandaloneVideoControls = memo(
         onSelectQualityTier,
         isQualitySwitching,
         hasQualityDescended,
-        qualityBadge,
+        deliveryBadge,
       ],
     );
     const isEpisode = videoInfo?.type === "tv";
@@ -833,13 +960,8 @@ const StandaloneVideoControls = memo(
 
     return (
       <View style={styles.flex1} onLayout={handlePictureLayout}>
-        {overlayMode ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.pauseDim, { opacity: pauseDimAnim }]}
-            testID="player-pause-dim"
-          />
-        ) : null}
+        {/* Under the captions, so that only the picture darkens. */}
+        {overlayMode ? <PlayerScrim mode={scrim.mode} dim={scrim.dim} /> : null}
         <SubtitlePlayer
           player={player}
           captionURLs={videoInfo?.captionURLs}
@@ -849,15 +971,21 @@ const StandaloneVideoControls = memo(
           selectedSubtitleOpacity={subtitleOpacity}
           controlsInset={captionInset}
         />
-        <Animated.View
-          style={[
-            controlsContainerStyle,
-            {
-              opacity: fadeAnim,
-              maxWidth: window.width,
-            },
-          ]}
-        >
+        {/* A pause left alone until the controls went. The screen is almost
+            dark and stays so until the screensaver takes over: a dim notice,
+            the screensaver's own, says how to go on. It moves between the
+            top corners, as nothing should sit still on a screen left alone,
+            and the captions are at the bottom. */}
+        {pausedNoticeShown ? (
+          <ScreensaverUnavailable
+            title={PAUSED_NOTICE.title}
+            subtitle={PAUSED_NOTICE.subtitle}
+            corners="top"
+          />
+        ) : null}
+        {/* The parts fade, not the whole: the title can stay after the
+            rest has gone (useTitleLinger). */}
+        <View style={[controlsContainerStyle, { maxWidth: window.width }]}>
           {/* Main Focus Guide for all controls. `destinations` directs initial
               focus to the SeekBar without the dynamic `hasTVPreferredFocus`
               toggle anti-pattern. */}
@@ -877,23 +1005,28 @@ const StandaloneVideoControls = memo(
                 the viewer had not seen yet, one OK away from leaving. */}
             <View style={styles.topBar} onLayout={handleTopBarLayout}>
               {onExitWatchMode ? (
-                <TVFocusGuideView
-                  trapFocusLeft
-                  trapFocusRight
-                  trapFocusUp
-                  style={styles.backGuide}
-                >
-                  <PlayerButton
-                    icon="arrow-back"
-                    label="Back"
-                    onPress={onExitWatchMode}
-                    focusable={controlsVisible}
-                    accessibilityLabel="Back"
-                    testID="player-button-back"
-                  />
-                </TVFocusGuideView>
+                <Animated.View style={{ opacity: fadeAnim }}>
+                  <TVFocusGuideView
+                    trapFocusLeft
+                    trapFocusRight
+                    trapFocusUp
+                    style={styles.backGuide}
+                  >
+                    <PlayerButton
+                      icon="arrow-back"
+                      label="Back"
+                      onPress={onExitWatchMode}
+                      focusable={controlsVisible}
+                      accessibilityLabel="Back"
+                      testID="player-button-back"
+                    />
+                  </TVFocusGuideView>
+                </Animated.View>
               ) : null}
-              <View style={styles.titleGroup}>
+              <Animated.View
+                style={[styles.titleGroup, { opacity: titleAnim }]}
+                testID="player-title"
+              >
                 {overlayMode && videoInfo?.logo ? (
                   <Image
                     source={{ uri: videoInfo.logo }}
@@ -915,14 +1048,16 @@ const StandaloneVideoControls = memo(
                     </Text>
                   </>
                 ) : null}
-              </View>
+              </Animated.View>
               {/* Delivery-tier badge from direct.json — the §5 "re-light
                   the Dolby Vision badge" surface. Facts only, not a
                   control; never derived from client probing. */}
-              {qualityBadge ? (
-                <View style={styles.qualityBadge}>
-                  <Text style={styles.qualityBadgeText}>{qualityBadge}</Text>
-                </View>
+              {deliveryBadge ? (
+                <Animated.View
+                  style={[styles.qualityBadge, { opacity: fadeAnim }]}
+                >
+                  <Text style={styles.qualityBadgeText}>{deliveryBadge}</Text>
+                </Animated.View>
               ) : null}
             </View>
 
@@ -931,7 +1066,12 @@ const StandaloneVideoControls = memo(
 
             {/* Episode Switching Indicator */}
             {isEpisodeSwitching && (
-              <View style={styles.episodeSwitchingIndicator}>
+              <Animated.View
+                style={[
+                  styles.episodeSwitchingIndicator,
+                  { opacity: fadeAnim },
+                ]}
+              >
                 <View style={styles.episodeSwitchingContent}>
                   <Text style={styles.episodeSwitchingText}>
                     Switching episode...
@@ -948,13 +1088,13 @@ const StandaloneVideoControls = memo(
                     />
                   </View>
                 </View>
-              </View>
+              </Animated.View>
             )}
 
             {/* 3. Seek Bar Section - Always show, even during loading. Its
                 top edge is what a caption is drawn above. */}
-            <View
-              style={styles.seekBarSection}
+            <Animated.View
+              style={[styles.seekBarSection, { opacity: fadeAnim }]}
               onLayout={handleSeekSectionLayout}
             >
               <SeekBar
@@ -1053,6 +1193,7 @@ const StandaloneVideoControls = memo(
                     }}
                     isLoading={isLoadingEpisodes}
                     disabled={isEpisodeSwitching}
+                    onExpandedChange={setEpisodesOpen}
                   />
                 </View>
               )}
@@ -1078,9 +1219,9 @@ const StandaloneVideoControls = memo(
                   </Pressable>
                 </View>
               )}
-            </View>
+            </Animated.View>
           </TVFocusGuideView>
-        </Animated.View>
+        </View>
 
         <PlayerSettingsPanel
           openTab={panelTab}
@@ -1214,21 +1355,10 @@ const styles = StyleSheet.create({
   },
 
   overlayControls: {
-    backgroundColor: "rgba(0, 0, 0, 0.3)",
     bottom: 0,
     flexDirection: "column",
     left: 0,
     marginTop: 0,
-    position: "absolute",
-    right: 0,
-    top: 0,
-  },
-
-  // Under the captions and the controls: see usePauseDim.
-  pauseDim: {
-    backgroundColor: PAUSE_DIM_COLOR,
-    bottom: 0,
-    left: 0,
     position: "absolute",
     right: 0,
     top: 0,

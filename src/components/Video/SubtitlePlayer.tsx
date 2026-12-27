@@ -117,10 +117,13 @@ const SubtitlePlayer = memo(
 
     // Beside the controls the caption keeps only a little padding above and
     // below: the full padding is as tall as a line of text, and the room
-    // between the controls is small.
+    // between the controls is small. It is beside them at the edge it is
+    // anchored to: the title row can be there without the seek bar.
     const besideControls =
       controlsInset !== null &&
-      (controlsInset.top > 0 || controlsInset.bottom > 0);
+      (cue?.position === "top"
+        ? controlsInset.top > 0
+        : controlsInset.bottom > 0);
     // Use selected style and apply the selected background to textStyle.backgroundColor
     const textStyle = useMemo(() => {
       const chosen = selectedSubtitleStyle?.textStyle;

@@ -10,7 +10,6 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 export const PANEL_COLORS = {
   applied: "#4a9eff",
   appliedOnFocus: "#0b63ce",
-  backdrop: "rgba(0, 0, 0, 0.25)",
   badgeBorder: "rgba(255, 255, 255, 0.6)",
   card: "rgba(22, 24, 28, 0.94)",
   cardBorder: "rgba(255, 255, 255, 0.14)",
@@ -26,6 +25,9 @@ export const PANEL_COLORS = {
   textSecondary: "rgba(255, 255, 255, 0.66)",
   transparent: "transparent",
 } as const;
+
+/** The tick of the choice in effect: the heavy one, to hold on white. */
+export const PANEL_TICK_ICON = "checkmark-sharp" as const;
 
 /**
  * How the remote's focus moves through the panel. The panel provides it;
@@ -99,11 +101,6 @@ interface PanelRowProps {
   icon?: keyof typeof Ionicons.glyphMap;
   /** This is the choice in effect: ticked. */
   applied?: boolean;
-  /**
-   * Ticked only because automatic selection landed on it, not because the
-   * viewer chose it: the tick is dimmed.
-   */
-  implied?: boolean;
   /** The row opens another list. */
   chevron?: boolean;
   /** Shown, but it cannot take the focus or be chosen. */
@@ -124,7 +121,6 @@ export const PanelRow = memo(
     leading,
     icon,
     applied = false,
-    implied = false,
     chevron = false,
     disabled = false,
     entry = false,
@@ -231,14 +227,13 @@ export const PanelRow = memo(
               <View style={styles.trailing}>
                 {applied ? (
                   <Ionicons
-                    name="checkmark"
+                    name={PANEL_TICK_ICON}
                     size={20}
                     color={
                       focused
                         ? PANEL_COLORS.appliedOnFocus
                         : PANEL_COLORS.applied
                     }
-                    style={implied ? styles.impliedTick : undefined}
                   />
                 ) : chevron ? (
                   <Ionicons
@@ -306,9 +301,6 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth * 2,
     marginHorizontal: 12,
     marginVertical: 4,
-  },
-  impliedTick: {
-    opacity: 0.45,
   },
   label: {
     color: PANEL_COLORS.text,

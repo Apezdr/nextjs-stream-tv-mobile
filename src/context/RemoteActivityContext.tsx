@@ -14,6 +14,18 @@ interface RemoteActivityContextType {
   isRemoteActive: boolean;
   isUserInteracting: boolean; // New: tracks continuous interaction
   resetActivityTimer: () => void;
+  /**
+   * The remote has done what it was picked up for (the viewer pressed play):
+   * count it as quiet `delayMs` from now, not after the usual wait. The next
+   * key press puts the usual wait back.
+   */
+  settleActivity: (delayMs: number) => void;
+  /**
+   * Forget the activity so far: the remote counts as quiet from now. For a
+   * screen that the last key press opened, and that must not take that
+   * press for interest in its own controls.
+   */
+  clearActivity: () => void;
   startContinuousActivity: () => void; // New: for hold/seek
   stopContinuousActivity: () => void; // New: when releasing
   registerPlayPauseHandler: (handler: () => void) => void;
@@ -28,6 +40,16 @@ const RemoteActivityContext = createContext<RemoteActivityContextType | null>(
 
 // Timeout for hiding controls after no activity
 const REMOTE_ACTIVITY_TIMEOUT = 5000; // 5 seconds
+
+// The keys a viewer starts the video with: settleActivity is honoured only
+// when one of them was the last key pressed.
+const PLAY_KEYS: ReadonlySet<string> = new Set(["playPause", "play", "select"]);
+// Of those, the ones Android acts on natively as they go down, reporting
+// only their release here (see handleTVEvent).
+const NATIVE_PLAY_KEYS: ReadonlySet<string> = new Set(["playPause", "play"]);
+// How long after settleActivity such a release is still taken for the end
+// of the press that was answered.
+const SETTLE_RELEASE_GRACE_MS = 600;
 
 // Per-key logging is off by default: the handler runs on key-down, key-up and
 // every auto-repeat, and console calls are expensive in a Metro-attached build.
@@ -63,6 +85,11 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
   // navigating. Writing `setIsRemoteActive(true)` when it is already true hits
   // React's eager bailout and costs nothing.
   const activityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // When settleActivity last ran, or 0 once anything has counted as activity
+  // since.
+  const settledAtRef = useRef(0);
+  // The last key the remote reported.
+  const lastKeyRef = useRef<string | null>(null);
 
   const scheduleHide = useCallback(() => {
     if (activityTimerRef.current) {
@@ -80,9 +107,35 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
 
   // Reset the activity timer (for single presses)
   const resetActivityTimer = useCallback(() => {
+    settledAtRef.current = 0;
     setIsRemoteActive(true);
     scheduleHide();
   }, [scheduleHide]);
+
+  const settleActivity = useCallback((delayMs: number) => {
+    // A hold is still under way: its release schedules the hide.
+    if (isUserInteractingRef.current) return;
+    // The video takes a moment to start. A key pressed in that moment, after
+    // the one that started it, is new activity and keeps the usual wait.
+    const lastKey = lastKeyRef.current;
+    if (lastKey !== null && !PLAY_KEYS.has(lastKey)) return;
+    if (activityTimerRef.current) clearTimeout(activityTimerRef.current);
+    settledAtRef.current = Date.now();
+    activityTimerRef.current = setTimeout(() => {
+      activityTimerRef.current = null;
+      setIsRemoteActive(false);
+    }, delayMs);
+  }, []);
+
+  const clearActivity = useCallback(() => {
+    if (isUserInteractingRef.current) return;
+    if (activityTimerRef.current) {
+      clearTimeout(activityTimerRef.current);
+      activityTimerRef.current = null;
+    }
+    settledAtRef.current = 0;
+    setIsRemoteActive(false);
+  }, []);
 
   // Start continuous activity (for holds/seeks)
   const startContinuousActivity = useCallback(() => {
@@ -156,8 +209,22 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
           eventKeyAction,
         );
       }
-      // Reset activity timer for most events
-      resetActivityTimer();
+      lastKeyRef.current = eventType;
+      // Every event counts as activity, with one exception. On Android the
+      // play/pause key is acted on natively as it goes down, and only its
+      // release is reported here. When that release arrives just after
+      // settleActivity, it is the end of the press that started the video,
+      // not a new one: counting it would put the usual wait back.
+      const settledRelease =
+        NATIVE_PLAY_KEYS.has(eventType) &&
+        eventKeyAction === 1 &&
+        Date.now() - settledAtRef.current < SETTLE_RELEASE_GRACE_MS;
+      if (settledRelease) {
+        // One release only.
+        settledAtRef.current = 0;
+      } else {
+        resetActivityTimer();
+      }
 
       // Handle play/pause event (fires on key up = 1).
       //
@@ -217,6 +284,8 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
       isRemoteActive,
       isUserInteracting,
       resetActivityTimer,
+      settleActivity,
+      clearActivity,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,
@@ -228,6 +297,8 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
       isRemoteActive,
       isUserInteracting,
       resetActivityTimer,
+      settleActivity,
+      clearActivity,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,
