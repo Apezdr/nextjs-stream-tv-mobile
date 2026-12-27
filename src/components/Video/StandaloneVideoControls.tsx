@@ -67,6 +67,7 @@ import {
   pickDefaultCaptionLabel,
 } from "@/src/utils/autoCaptions";
 import { tvCaptionPlacement } from "@/src/utils/captionPlacement";
+import { castGroups } from "@/src/utils/cast";
 import { hasCredits } from "@/src/utils/credits";
 import {
   EPISODE_OVERLAY_HEIGHT,
@@ -76,7 +77,6 @@ import {
   TitleRecord,
   fileFacts,
   fileInfoSections,
-  infoCastLines,
   infoEpisodeLine,
   infoFactsLine,
   infoTimeLine,
@@ -1112,7 +1112,10 @@ const StandaloneVideoControls = memo(
       playing: isPlaying,
       now: new Date(),
     });
-    const infoCast = useMemo(() => infoCastLines(titleRecord), [titleRecord]);
+    const infoCast = useMemo(
+      () => castGroups(titleRecord, { isEpisode }),
+      [titleRecord, isEpisode],
+    );
     // What is playing, in the badge's words and the Audio tab's, beside
     // what the file is. A source that is not a stream is the file itself.
     const playingAudioTrack = effectiveAudioTrack(

@@ -34,12 +34,30 @@ interface PanelPopupProps {
   /** What it is about: the film, or the show and the episode. */
   subtitle?: string | null;
   onClose: () => void;
+  /**
+   * Something that stays put above the list, such as a strip of tabs. It is
+   * outside the list, so the focus reaches it by UP from the list's top.
+   */
+  toolbar?: ReactNode;
+  /**
+   * Names what the list holds. When it changes the list starts again from
+   * its top: one list has replaced another.
+   */
+  listKey?: string;
   children: ReactNode;
   testID?: string;
 }
 
 export const PanelPopup = memo(
-  ({ title, subtitle = null, onClose, children, testID }: PanelPopupProps) => (
+  ({
+    title,
+    subtitle = null,
+    onClose,
+    toolbar = null,
+    listKey,
+    children,
+    testID,
+  }: PanelPopupProps) => (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <TVFocusGuideView
         trapFocusUp
@@ -59,7 +77,9 @@ export const PanelPopup = memo(
               </Text>
             ) : null}
           </View>
+          {toolbar ? <View style={styles.toolbar}>{toolbar}</View> : null}
           <ScrollView
+            key={listKey}
             style={styles.body}
             contentContainerStyle={styles.list}
             showsVerticalScrollIndicator={false}
@@ -143,5 +163,11 @@ const styles = StyleSheet.create({
     color: PANEL_COLORS.text,
     fontSize: 16,
     fontWeight: "700",
+  },
+  toolbar: {
+    borderBottomColor: PANEL_COLORS.divider,
+    borderBottomWidth: StyleSheet.hairlineWidth * 2,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
 });

@@ -187,35 +187,6 @@ export function infoTimeLine({
   return joined([`${length} left`, end]);
 }
 
-/** The most names on one line of cast. */
-export const INFO_CAST_NAMES = 3;
-
-function peopleLine(
-  label: string,
-  people: unknown,
-  count: unknown,
-): string | null {
-  const names = list(people)
-    .map((person) => text(record(person)?.name))
-    .filter((name): name is string => !!name);
-  if (names.length === 0) return null;
-  const shown = names.slice(0, INFO_CAST_NAMES);
-  // The server sends the first 24 and says how many there are in all.
-  const more = Math.max(number(count) ?? 0, names.length) - shown.length;
-  return `${label}: ${shown.join(", ")}${more > 0 ? ` +${more}` : ""}`;
-}
-
-/**
- * Who is in it, a line each for the cast and for an episode's guests:
- * "Cast: Matthew Rhys, Stephen Root, Kate O'Flynn +18".
- */
-export function infoCastLines(media: TitleRecord): string[] {
-  return [
-    peopleLine("Cast", media?.cast, media?.castCount),
-    peopleLine("Guests", media?.guestStars, media?.guestStarsCount),
-  ].filter((line): line is string => !!line);
-}
-
 /** The episode after the one playing in the season's list, if there is one. */
 export function nextEpisodeOf(
   episodes: readonly TVDeviceEpisode[] | null | undefined,

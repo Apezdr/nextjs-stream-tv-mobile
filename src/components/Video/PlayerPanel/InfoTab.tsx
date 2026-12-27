@@ -16,6 +16,7 @@ import {
 } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { CastPopup } from "./CastPopup";
 import { FileInfoList } from "./FileInfoList";
 import { PanelPopup } from "./PanelPopup";
 import {
@@ -28,6 +29,7 @@ import {
 
 import TVCreditsList from "@/src/components/TV/Credits/TVCreditsList";
 import type { Credits } from "@/src/data/types/content.types";
+import { CastGroup, castSummaryLine } from "@/src/utils/cast";
 import { hasCredits } from "@/src/utils/credits";
 import type {
   FileInfoSection,
@@ -49,8 +51,11 @@ export interface InfoTabProps {
    * license and attribution text.
    */
   description?: string | null;
-  /** Who is in it: a line for the cast, one for an episode's guests. */
-  cast?: readonly string[] | null;
+  /**
+   * Who is in it, in the cast's groups: a line each here, and the Cast row
+   * opens their faces.
+   */
+  cast?: readonly CastGroup[] | null;
   /** The picture and sound that are playing, beside the file's. */
   playback?: readonly PlaybackFactsColumn[] | null;
   /** The season's next episode, and what plays it. */
@@ -151,7 +156,7 @@ const PlaybackFacts = memo(
 );
 PlaybackFacts.displayName = "PlaybackFacts";
 
-type InfoPopup = "file" | "credits";
+type InfoPopup = "cast" | "file" | "credits";
 
 export const InfoList = memo(
   ({
@@ -185,7 +190,13 @@ export const InfoList = memo(
     // the tab goes straight to the rows.
     const readByFocus = focus.listOverflows;
 
-    const castLines = cast ?? [];
+    const castGroups = cast ?? [];
+    const castLines = useMemo(
+      // Not `map(castSummaryLine)`: map's index would be taken for a length.
+      () => (cast ?? []).map((group) => castSummaryLine(group)),
+      [cast],
+    );
+    const hasCast = castGroups.length > 0;
     const playbackColumns = playback ?? [];
     const hasDetails = castLines.length > 0 || playbackColumns.length > 0;
     const hasFileInfo = !!fileInfo && fileInfo.length > 0;
@@ -194,13 +205,15 @@ export const InfoList = memo(
     // Focus enters the rows on the first of them.
     const firstRow = upNext
       ? "next"
-      : hasFileInfo
-        ? "file"
-        : creditsToShow
-          ? "credits"
-          : onMoreDetails
-            ? "details"
-            : "restart";
+      : hasCast
+        ? "cast"
+        : hasFileInfo
+          ? "file"
+          : creditsToShow
+            ? "credits"
+            : onMoreDetails
+              ? "details"
+              : "restart";
     const rowEntry = (row: typeof firstRow) => !readByFocus && firstRow === row;
 
     const popupSubtitle = [heading, subheading]
@@ -289,6 +302,15 @@ export const InfoList = memo(
             onPress={upNext.onPress}
           />
         ) : null}
+        {hasCast ? (
+          <PanelRow
+            label="Cast"
+            icon="people-outline"
+            chevron
+            entry={rowEntry("cast")}
+            onPress={() => setPopup("cast")}
+          />
+        ) : null}
         {hasFileInfo ? (
           <PanelRow
             label="File information"
@@ -334,6 +356,13 @@ export const InfoList = memo(
           }}
           onBlur={() => setRestartArmed(false)}
         />
+        {popup === "cast" && hasCast ? (
+          <CastPopup
+            groups={castGroups}
+            subtitle={popupSubtitle}
+            onClose={closePopup}
+          />
+        ) : null}
         {popup === "file" && fileInfo ? (
           <PanelPopup
             title="File information"

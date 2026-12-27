@@ -34,6 +34,7 @@ import {
 import type { Credits } from "@/src/data/types/content.types";
 import { AudioFormatOption } from "@/src/hooks/useAudioFormats";
 import { useCaptionGenerationStore } from "@/src/stores/captionGenerationStore";
+import { castGroups } from "@/src/utils/cast";
 import { PlayerPanelTab } from "@/src/utils/playerPanel";
 
 // Every panel a test opens is closed after it, so none is left listening
@@ -969,6 +970,28 @@ describe("the player's settings panel", () => {
         },
       ],
     };
+    const people = (...names: string[]) =>
+      names.map((name, index) => ({
+        id: index + 1,
+        name,
+        character: `Plays ${index + 1}`,
+        profile_path: null,
+      }));
+    /** An episode's cast: its guests, then the series cast. */
+    const EPISODE_CAST = castGroups(
+      {
+        cast: people("Matthew Rhys", "Stephen Root"),
+        castCount: 20,
+        guestStars: people("Kate O'Flynn"),
+        guestStarsCount: 1,
+      },
+      { isEpisode: true },
+    );
+    /** A film's: one group. */
+    const FILM_CAST = castGroups(
+      { cast: people("Matthew Rhys") },
+      { isEpisode: false },
+    );
     const openInfo = (info: Partial<InfoTabProps> = {}) =>
       open((props) => ({ openTab: "info", info: { ...props.info, ...info } }));
 
@@ -995,13 +1018,10 @@ describe("the player's settings panel", () => {
     });
 
     it("lists who is in it, then what is playing beside what the file is", () => {
-      const { root } = openInfo({
-        cast: ["Cast: Matthew Rhys, Stephen Root +18", "Guests: Kate O'Flynn"],
-        playback: PLAYBACK,
-      });
+      const { root } = openInfo({ cast: EPISODE_CAST, playback: PLAYBACK });
       expect(lines(row(root, "info-details"))).toEqual([
-        "Cast: Matthew Rhys, Stephen Root +18",
-        "Guests: Kate O'Flynn",
+        "Guest stars: Kate O'Flynn",
+        "Series cast: Matthew Rhys, Stephen Root +18",
         "Playing",
         "Original file",
         "Auto · 1080p · HDR",
@@ -1032,20 +1052,20 @@ describe("the player's settings panel", () => {
     });
 
     it("leaves a tab that fits alone, so DOWN goes straight to the rows", () => {
-      const { root } = openInfo({ cast: ["Cast: Matthew Rhys"] });
+      const { root } = openInfo({ cast: FILM_CAST });
       measure(root, 376, 220);
       expect(blocks(root).map((node) => node.props.focusable)).toEqual([
         false,
         false,
         false,
       ]);
-      expect(listEntryName(root)).toBe("More details");
+      expect(listEntryName(root)).toBe("Cast");
     });
 
     it("lets the focus walk down a tab that does not fit", () => {
       // A remote cannot scroll text: the focus moving down it is what
       // brings the rest into view.
-      const { root } = openInfo({ cast: ["Cast: Matthew Rhys"] });
+      const { root } = openInfo({ cast: FILM_CAST });
       measure(root, 376, 900);
       expect(blocks(root).map((node) => node.props.focusable)).toEqual([
         true,
@@ -1067,9 +1087,10 @@ describe("the player's settings panel", () => {
       ]);
     });
 
-    it("orders the rows: next episode, the file, credits, the title's page, restart", () => {
+    it("orders the rows: next episode, cast, the file, credits, the title's page, restart", () => {
       const { root } = openInfo({
         upNext: { label: "Next: E4 · Lodging", onPress: jest.fn() },
+        cast: EPISODE_CAST,
         fileInfo: FILE_INFO,
         credits: CREDITS,
       });
@@ -1077,6 +1098,7 @@ describe("the player's settings panel", () => {
         rowNames(root).filter((name) => !name.startsWith("info-")),
       ).toEqual([
         "Next: E4 · Lodging",
+        "Cast",
         "File information",
         "Credits & licenses",
         "More details",
@@ -1097,6 +1119,7 @@ describe("the player's settings panel", () => {
     it("has no row for what the title does not have", () => {
       const { root } = openInfo({
         upNext: null,
+        cast: [],
         fileInfo: [],
         credits: { schemaVersion: 1, entries: [] },
       });
@@ -1151,6 +1174,55 @@ describe("the player's settings panel", () => {
         expect(popups(root)).toEqual([]);
         expect(calls.onClose).not.toHaveBeenCalled();
         expect(() => row(root, "File information")).not.toThrow();
+      });
+
+      const faces = (root: ReactTestInstance) =>
+        pressables(root).filter((node) =>
+          String(node.props.testID).startsWith("cast-face-"),
+        );
+
+      it("opens an episode's cast on its guest stars, with the series cast a tab away", () => {
+        const { root, calls } = openInfo({ cast: EPISODE_CAST });
+        press(root, "Cast");
+        expect(popups(root)).toEqual(["info-popup-cast"]);
+        const [popup] = root.findAllByProps({ testID: "info-popup-cast" });
+        // The website's groups, in its order, each with its count.
+        expect(
+          pressables(popup)
+            .filter((node) => node.props.accessibilityRole === "tab")
+            .map((node) => lines(node).join("")),
+        ).toEqual(["Guest stars · 1", "Series cast · 20"]);
+        // It opens on the header of the group it shows.
+        expect(takingFocus(popup)).toEqual(["Guest stars, 1"]);
+        expect(faces(popup).map((node) => lines(node))).toEqual([
+          ["KO", "Kate O'Flynn", "Plays 1"],
+        ]);
+
+        // A group shows when its header takes the focus.
+        act(() => row(popup, "Series cast, 20").props.onFocus());
+        expect(faces(popup).map((node) => lines(node)[1])).toEqual([
+          "Matthew Rhys",
+          "Stephen Root",
+        ]);
+        // The server sent two of the twenty, and the grid says so.
+        expect(lines(popup)).toContain("The first 2 of 20");
+
+        backFromPopup(root);
+        expect(popups(root)).toEqual([]);
+        expect(calls.onClose).not.toHaveBeenCalled();
+      });
+
+      it("opens a film's cast as one group, on its first face", () => {
+        const { root } = openInfo({ cast: FILM_CAST });
+        press(root, "Cast");
+        const [popup] = root.findAllByProps({ testID: "info-popup-cast" });
+        expect(
+          pressables(popup).filter(
+            (node) => node.props.accessibilityRole === "tab",
+          ),
+        ).toEqual([]);
+        expect(lines(popup)).toContain("Cast · 1");
+        expect(takingFocus(popup)).toEqual(["Matthew Rhys, Plays 1"]);
       });
 
       it("opens the title's credits without leaving the player", () => {

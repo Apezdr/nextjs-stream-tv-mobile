@@ -30,6 +30,10 @@ interface TVActionRowProps {
   trailerUrl?: string;
   onFocus?: () => void;
   onBlur?: () => void;
+  /** Opens the cast view; the tile shows only when set. */
+  onCast?: () => void;
+  /** The Cast tile's node, so the page can hand focus back to it. */
+  castTileRef?: React.Ref<View>;
   /** Opens the Credits & licenses view; the tile shows only when set. */
   onCredits?: () => void;
   /** The Credits tile's node, so the page can hand focus back to it. */
@@ -41,11 +45,14 @@ export default function TVActionRow({
   trailerUrl,
   onFocus,
   onBlur,
+  onCast,
+  castTileRef,
   onCredits,
   creditsTileRef,
 }: TVActionRowProps) {
   const watchlistScale = useRef(new Animated.Value(1)).current;
   const trailerScale = useRef(new Animated.Value(1)).current;
+  const castScale = useRef(new Animated.Value(1)).current;
   const creditsScale = useRef(new Animated.Value(1)).current;
 
   const handleWatchlistFocus = useCallback(() => {
@@ -85,6 +92,24 @@ export default function TVActionRow({
       friction: 8,
     }).start();
   }, [trailerScale]);
+
+  const handleCastFocus = useCallback(() => {
+    Animated.spring(castScale, {
+      toValue: 1.05,
+      useNativeDriver: true,
+      tension: 120,
+      friction: 8,
+    }).start();
+  }, [castScale]);
+
+  const handleCastBlur = useCallback(() => {
+    Animated.spring(castScale, {
+      toValue: 1,
+      useNativeDriver: true,
+      tension: 120,
+      friction: 8,
+    }).start();
+  }, [castScale]);
 
   const handleCreditsFocus = useCallback(() => {
     Animated.spring(creditsScale, {
@@ -169,6 +194,30 @@ export default function TVActionRow({
           >
             <YouTubeIcon width={32} height={22} />
             <Text style={styles.actionTileLabel}>Trailer</Text>
+          </Pressable>
+        </Animated.View>
+      )}
+
+      {/* Who is in it: the show's cast, full screen */}
+      {!!onCast && (
+        <Animated.View style={{ transform: [{ scale: castScale }] }}>
+          <Pressable
+            ref={castTileRef}
+            focusable
+            style={({ focused }) => [
+              styles.actionTile,
+              focused && styles.actionTileFocused,
+            ]}
+            onFocus={handleCastFocus}
+            onBlur={handleCastBlur}
+            onPress={onCast}
+          >
+            <Ionicons
+              name="people-outline"
+              size={22}
+              color={Colors.dark.whiteText}
+            />
+            <Text style={styles.actionTileLabel}>Cast</Text>
           </Pressable>
         </Animated.View>
       )}

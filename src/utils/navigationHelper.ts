@@ -24,6 +24,7 @@ type MobileTabRoute = `/(mobile)/(protected)/(tabs)/${string}`;
 type MobileGenreRoute = "/(mobile)/(protected)/genre/[type]/[name]";
 type TVCreditsPageRoute = "/(tv)/(protected)/credits";
 type TVTitleCreditsRoute = "/(tv)/(protected)/media-info/credits";
+type TVTitleCastRoute = "/(tv)/(protected)/media-info/cast";
 type MobileCreditsPageRoute = "/(mobile)/(protected)/credits";
 
 /** Which title's credits to open; `season` + `episode` name an episode. */
@@ -202,6 +203,25 @@ export const navigationHelper = {
       logNavigation("CREDITS_PAGE", route, {}, "push");
       router.push(route);
     }
+  },
+
+  /**
+   * TV: open one title's cast, full screen. The view reads the cast handed
+   * to it through castViewStore, so the caller hands it first.
+   */
+  navigateToTitleCast: (params: {
+    type: "movie" | "tv";
+    id: string;
+    title?: string;
+  }) => {
+    const route: TVTitleCastRoute = "/(tv)/(protected)/media-info/cast";
+    const routeParams: Record<string, string> = {
+      type: params.type,
+      id: params.id,
+    };
+    if (params.title) routeParams.title = params.title;
+    logNavigation("TITLE_CAST", route, routeParams, "push");
+    router.push({ pathname: route, params: routeParams });
   },
 
   /**

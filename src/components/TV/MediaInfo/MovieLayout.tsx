@@ -94,6 +94,9 @@ interface MovieLayoutProps {
   onWatchlistFocus: () => void;
   onWatchlistBlur: () => void;
   onOverviewTruncationChange: (isTruncated: boolean) => void;
+  /** Opens the cast view. Left out when the film has no cast to show. */
+  onCast?: () => void;
+  castTileRef?: React.Ref<View>;
   /** Opens the Credits & licenses view. Shown only when the title has any. */
   onCredits?: () => void;
   creditsTileRef?: React.Ref<View>;
@@ -108,6 +111,8 @@ export default function MovieLayout({
   onWatchlistFocus,
   onWatchlistBlur,
   onOverviewTruncationChange,
+  onCast,
+  castTileRef,
   onCredits,
   creditsTileRef,
 }: MovieLayoutProps) {
@@ -215,6 +220,8 @@ export default function MovieLayout({
           trailerUrl={mediaInfo.metadata.trailer_url}
           onWatchlistFocus={onWatchlistFocus}
           onWatchlistBlur={onWatchlistBlur}
+          onCast={onCast}
+          castTileRef={castTileRef}
           onCredits={hasCredits(mediaInfo.credits) ? onCredits : undefined}
           creditsTileRef={creditsTileRef}
         />
