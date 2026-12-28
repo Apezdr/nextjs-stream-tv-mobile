@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import YoutubeSvg from "@/src/assets/third-party/youtube.svg";
 import OptimizedImage from "@/src/components/common/OptimizedImage";
 import { MobileActionSheet } from "@/src/components/Mobile/ActionSheet";
+import MobileCastRail from "@/src/components/Mobile/Cast/MobileCastRail";
 import CreditsSection from "@/src/components/Mobile/Credits/CreditsSection";
 import WatchProgressBar from "@/src/components/TV/MediaInfo/WatchProgressBar";
 import { Colors } from "@/src/constants/Colors";
@@ -31,7 +32,9 @@ import {
 import { useBackdropManager } from "@/src/hooks/useBackdrop";
 import { useDimensions } from "@/src/hooks/useDimensions";
 import { useBackdropStore } from "@/src/stores/backdropStore";
-import { hasCredits } from "@/src/utils/credits";
+import { useCastViewStore } from "@/src/stores/castViewStore";
+import { CAST_RAIL_LIMIT, castGroups } from "@/src/utils/cast";
+import { hasCredits, titleCreditsKey } from "@/src/utils/credits";
 import { navigationHelper } from "@/src/utils/navigationHelper";
 import {
   hasResumableProgress,
@@ -141,8 +144,6 @@ export default function MobileMediaInfoPage() {
     if (params.type !== "tv" || !mediaInfo) {
       return {
         displayGenres: mediaInfo?.metadata?.genres || [],
-        displayCast:
-          (mediaInfo as any)?.cast || mediaInfo?.metadata?.cast || [],
         seasonOverview: mediaInfo?.metadata?.overview,
         showOverview: undefined,
       };
@@ -150,19 +151,44 @@ export default function MobileMediaInfoPage() {
 
     // Use the new showOverview field from our enhanced hook
     const currentGenres = mediaInfo.metadata?.genres;
-    const currentCast = (mediaInfo as any)?.cast || mediaInfo.metadata?.cast;
     const currentOverview = mediaInfo.metadata?.overview;
     const showOverview = mediaInfo.metadata?.showOverview;
 
     return {
       displayGenres: currentGenres || [],
-      displayCast: currentCast || [],
       // Season overview is in the standard location
       seasonOverview: currentOverview,
       // Show overview is in the new field
       showOverview: showOverview,
     };
   }, [params.type, mediaInfo]);
+
+  // The cast, as the website groups a film's or a show's: one group. The
+  // rail is a look at it; "See all" opens the cast screen, handed what this
+  // page has loaded (castViewStore), so the screen opens without a request.
+  const titleCast = useMemo(() => {
+    const record = mediaInfo as Record<string, unknown> | null | undefined;
+    return castGroups(
+      {
+        cast: record?.cast ?? mediaInfo?.metadata?.cast,
+        castCount: record?.castCount,
+      },
+      { isEpisode: false },
+    );
+  }, [mediaInfo]);
+  const handleSeeAllCast = useCallback(() => {
+    if (!mediaInfo || titleCast.length === 0) return;
+    useCastViewStore.getState().hand({
+      key: titleCreditsKey({ type: params.type, id: params.id }),
+      title: mediaInfo.title ?? "",
+      groups: titleCast,
+    });
+    navigationHelper.navigateToTitleCast({
+      type: params.type,
+      id: params.id,
+      title: mediaInfo.title,
+    });
+  }, [mediaInfo, titleCast, params.type, params.id]);
 
   // Extract backdrop values - fallback to poster for TV shows if no backdrop
   const backdropUrl =
@@ -985,65 +1011,17 @@ export default function MobileMediaInfoPage() {
               </View>
             )}
 
-          {/* Cast Section */}
-          {mergedDisplayFields.displayCast &&
-            mergedDisplayFields.displayCast.length > 0 && (
-              <View style={styles.castContainer}>
-                <Text style={styles.castTitle}>Cast</Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.castList}
-                >
-                  {mergedDisplayFields.displayCast
-                    ?.slice(0, 10)
-                    .map((actor: any, index: number) => (
-                      <View
-                        key={`cast-${actor.id ?? actor.name}-${index}`}
-                        style={styles.castMember}
-                      >
-                        <View style={styles.castImageContainer}>
-                          {actor.profile_path &&
-                          actor.profile_path.trim() !== "" &&
-                          actor.profile_path !== null ? (
-                            <OptimizedImage
-                              source={{ uri: actor.profile_path }}
-                              style={styles.castImage}
-                              contentFit="cover"
-                              priority="normal"
-                              width={120}
-                              quality={75}
-                            />
-                          ) : (
-                            <View
-                              style={[styles.castImage, styles.castPlaceholder]}
-                            >
-                              <Ionicons
-                                name="person"
-                                size={40}
-                                color={Colors.dark.videoDescriptionText}
-                              />
-                            </View>
-                          )}
-                        </View>
-                        <View style={styles.castInfo}>
-                          <Text style={styles.castName} numberOfLines={2}>
-                            {actor.name}
-                          </Text>
-                          {actor.character && (
-                            <Text
-                              style={styles.castCharacter}
-                              numberOfLines={2}
-                            >
-                              {actor.character}
-                            </Text>
-                          )}
-                        </View>
-                      </View>
-                    ))}
-                </ScrollView>
-              </View>
-            )}
+          {/* Cast: a look at it; "See all" opens everyone */}
+          {titleCast.map((group) => (
+            <MobileCastRail
+              key={group.id}
+              group={group}
+              heading={group.label}
+              limit={CAST_RAIL_LIMIT}
+              onSeeAll={handleSeeAllCast}
+              headingStyle={styles.castTitle}
+            />
+          ))}
 
           {/* TV Show specific: Season picker and episodes */}
           {params.type === "tv" &&
@@ -1753,57 +1731,8 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  // Cast section styles
-  castContainer: {
-    marginBottom: 24,
-  },
+  // The cast rail's heading, at this page's section size
   castTitle: {
-    color: Colors.dark.whiteText,
     fontSize: 20,
-    fontWeight: "bold",
-    marginBottom: 16,
-  },
-  castList: {
-    gap: 16,
-    paddingHorizontal: 4,
-  },
-  castMember: {
-    width: 80,
-  },
-  castImageContainer: {
-    borderRadius: 8,
-    elevation: 2,
-    height: 120,
-    marginBottom: 8,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    width: 80,
-  },
-  castImage: {
-    height: "100%",
-    width: "100%",
-  },
-  castInfo: {
-    alignItems: "center",
-  },
-  castName: {
-    color: Colors.dark.whiteText,
-    fontSize: 12,
-    fontWeight: "600",
-    marginBottom: 2,
-    textAlign: "center",
-  },
-  castCharacter: {
-    color: Colors.dark.videoDescriptionText,
-    fontSize: 11,
-    textAlign: "center",
-  },
-  castPlaceholder: {
-    alignItems: "center",
-    backgroundColor: Colors.dark.cardBackground,
-    justifyContent: "center",
   },
 });

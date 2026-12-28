@@ -19,6 +19,7 @@ export default function ProtectedLayout() {
       <Stack.Screen name="watch" />
       <Stack.Screen name="genre" />
       <Stack.Screen name="credits" />
+      <Stack.Screen name="cast" />
     </Stack>
   );
 }

@@ -26,6 +26,7 @@ type TVCreditsPageRoute = "/(tv)/(protected)/credits";
 type TVTitleCreditsRoute = "/(tv)/(protected)/media-info/credits";
 type TVTitleCastRoute = "/(tv)/(protected)/media-info/cast";
 type MobileCreditsPageRoute = "/(mobile)/(protected)/credits";
+type MobileTitleCastRoute = "/(mobile)/(protected)/cast";
 
 /** Which title's credits to open; `season` + `episode` name an episode. */
 export interface TitleCreditsNavigationParams {
@@ -206,20 +207,39 @@ export const navigationHelper = {
   },
 
   /**
-   * TV: open one title's cast, full screen. The view reads the cast handed
+   * Open one title's cast, everyone in it. The view reads the cast handed
    * to it through castViewStore, so the caller hands it first.
+   * TV: a full-screen route beside media-info, for a film or a show.
+   * Mobile: a stack screen; an episode is named by its season and episode,
+   * and `group` is the group the screen opens on.
    */
   navigateToTitleCast: (params: {
     type: "movie" | "tv";
     id: string;
     title?: string;
+    season?: number;
+    episode?: number;
+    group?: string;
   }) => {
-    const route: TVTitleCastRoute = "/(tv)/(protected)/media-info/cast";
     const routeParams: Record<string, string> = {
       type: params.type,
       id: params.id,
     };
     if (params.title) routeParams.title = params.title;
+    if (Platform.isTV) {
+      const route: TVTitleCastRoute = "/(tv)/(protected)/media-info/cast";
+      logNavigation("TITLE_CAST", route, routeParams, "push");
+      router.push({ pathname: route, params: routeParams });
+      return;
+    }
+    // Only the keys that are set: an undefined season must not reach the
+    // route as the string "undefined".
+    if (params.season !== undefined) routeParams.season = String(params.season);
+    if (params.episode !== undefined) {
+      routeParams.episode = String(params.episode);
+    }
+    if (params.group) routeParams.group = params.group;
+    const route: MobileTitleCastRoute = "/(mobile)/(protected)/cast";
     logNavigation("TITLE_CAST", route, routeParams, "push");
     router.push({ pathname: route, params: routeParams });
   },

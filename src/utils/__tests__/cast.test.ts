@@ -7,6 +7,7 @@ import {
   castInitials,
   castPeople,
   castPhotoUrl,
+  castRail,
   castRemainderLine,
   castRequestGroup,
   castRows,
@@ -198,6 +199,36 @@ describe("the pages after a group's first people", () => {
     ]);
     expect(two.people[4]).toBe(one.people[4]);
     expect(two.people[0]).toBe(SERIES.people[0]);
+  });
+});
+
+describe("castRail", () => {
+  const [guests, series] = castGroups(EPISODE, { isEpisode: true });
+
+  it("shows a group's first people and counts the rest of it", () => {
+    const rail = castRail(series, 3);
+    expect(rail.people.map((entry) => entry.name)).toEqual([
+      "Rebecca Ferguson",
+      "Common",
+      "Tim Robbins",
+    ]);
+    // Of everyone in the group, not of the people that have arrived.
+    expect(rail.more).toBe(180);
+  });
+
+  it("counts the people the server has not sent yet", () => {
+    expect(castRail(series, 24)).toMatchObject({ more: 179 });
+    expect(castRail(guests, 24).people).toHaveLength(2);
+    expect(castRail(guests, 24).more).toBe(19);
+  });
+
+  it("leaves nothing out of a group it holds whole", () => {
+    const [whole] = castGroups(
+      { cast: [person(1, "Rebecca Ferguson"), person(2, "Common")] },
+      { isEpisode: false },
+    );
+    expect(castRail(whole)).toEqual({ people: whole.people, more: 0 });
+    expect(castRail(whole, 0)).toEqual({ people: [], more: 2 });
   });
 });
 

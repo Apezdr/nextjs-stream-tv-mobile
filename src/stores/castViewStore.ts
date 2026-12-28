@@ -5,8 +5,9 @@ import { create } from "zustand";
 import type { CastGroup } from "@/src/utils/cast";
 
 /**
- * Hands a title's already-loaded cast from a TV media-info screen to the
- * cast view, so opening the view costs no request. Keyed by
+ * Hands a title's already-loaded cast from an info screen to the cast view
+ * (the TV's media-info screen, the phone's title and episode pages), so
+ * opening the view costs no request. Keyed by
  * `titleCreditsKey` (a title's key is the same for its credits and its
  * cast) so the view can tell a stale hand-off from its own title. Not
  * persisted: it only lives for one hop.

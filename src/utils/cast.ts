@@ -181,6 +181,22 @@ export function castGroups(
   return groups.filter((entry): entry is CastGroup => !!entry);
 }
 
+/** People a cast rail on the phone shows on a title's page. */
+export const CAST_RAIL_LIMIT = 10;
+
+/**
+ * What a rail on the phone shows of a group: its first `limit` people, and
+ * how many of the group that leaves for the full list ("+159", "See all
+ * 183"). Zero when the rail holds everyone.
+ */
+export function castRail(
+  group: CastGroup,
+  limit: number = CAST_RAIL_LIMIT,
+): { people: CastPerson[]; more: number } {
+  const people = group.people.slice(0, Math.max(0, limit));
+  return { people, more: Math.max(0, group.total - people.length) };
+}
+
 /** "Guest stars · 21": a group's name and how many are in it. */
 export function castGroupHeading(group: CastGroup): string {
   return `${group.label} · ${group.total}`;
