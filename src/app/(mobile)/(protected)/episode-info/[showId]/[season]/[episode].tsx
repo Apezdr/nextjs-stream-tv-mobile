@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import OptimizedImage from "@/src/components/common/OptimizedImage";
 import { MobileActionSheet } from "@/src/components/Mobile/ActionSheet";
+import MobileCastRail from "@/src/components/Mobile/Cast/MobileCastRail";
 import CreditsSection from "@/src/components/Mobile/Credits/CreditsSection";
 import { Colors } from "@/src/constants/Colors";
 import { useShowEpisode } from "@/src/data/hooks/useContent";
@@ -24,7 +25,9 @@ import {
 import { useBackdropManager } from "@/src/hooks/useBackdrop";
 import { useDimensions } from "@/src/hooks/useDimensions";
 import { useBackdropStore } from "@/src/stores/backdropStore";
-import { hasCredits } from "@/src/utils/credits";
+import { useCastViewStore } from "@/src/stores/castViewStore";
+import { castGroups } from "@/src/utils/cast";
+import { hasCredits, titleCreditsKey } from "@/src/utils/credits";
 import { navigationHelper } from "@/src/utils/navigationHelper";
 import { watchProgressPercent } from "@/src/utils/watchProgress";
 
@@ -46,14 +49,10 @@ function formatTimeFromSeconds(seconds?: number | null): string {
 }
 
 /**
- * A cast member's photo URL. The server sends `profile_path` either as a full
- * TMDB URL or as a bare TMDB path; only the bare path takes a size prefix.
+ * People in a cast rail. The server sends an episode the first 24 of each
+ * group; the rest are behind "See all".
  */
-function tmdbProfileUrl(profilePath: string, size: "w200" | "w500"): string {
-  return /^https?:\/\//i.test(profilePath)
-    ? profilePath
-    : `https://image.tmdb.org/t/p/${size}${profilePath}`;
-}
+const CAST_RAIL_PEOPLE = 24;
 
 export default function EpisodeInfoPage() {
   const router = useRouter();
@@ -226,6 +225,49 @@ export default function EpisodeInfoPage() {
     };
   }, [episode, params.showId, seasonNumber, episodeNumber]);
 
+  // The cast as the website groups an episode's: its guest stars, then the
+  // series cast. Each rail is a look at a group; "See all" opens the cast
+  // screen on it, handed what this page has loaded (castViewStore), so the
+  // screen opens without a request.
+  const castSections = useMemo(
+    () =>
+      castGroups(episode as Record<string, unknown> | null | undefined, {
+        isEpisode: true,
+      }),
+    [episode],
+  );
+  const handleSeeAllCast = useCallback(
+    (groupId: string) => {
+      if (castSections.length === 0) return;
+      const title = [
+        episode?.showTitle,
+        `S${seasonNumber} · E${episodeNumber}`,
+        episode?.episode?.title,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      useCastViewStore.getState().hand({
+        key: titleCreditsKey({
+          type: "tv",
+          id: params.showId,
+          season: seasonNumber,
+          episode: episodeNumber,
+        }),
+        title,
+        groups: castSections,
+      });
+      navigationHelper.navigateToTitleCast({
+        type: "tv",
+        id: params.showId,
+        season: seasonNumber,
+        episode: episodeNumber,
+        title,
+        group: groupId,
+      });
+    },
+    [castSections, episode, params.showId, seasonNumber, episodeNumber],
+  );
+
   // Handle go to show info
   const handleGoToShow = useCallback(() => {
     navigationHelper.navigateToMediaInfo(
@@ -294,16 +336,6 @@ export default function EpisodeInfoPage() {
   }
 
   const showData = episode;
-
-  // The server sends at most 24 of each; the counts hold the full totals
-  const moreGuestStars = Math.max(
-    0,
-    (episode.guestStarsCount ?? 0) - (episode.guestStars?.length ?? 0),
-  );
-  const moreCast = Math.max(
-    0,
-    (episode.castCount ?? 0) - (episode.cast?.length ?? 0),
-  );
 
   // Shared rule with every other progress surface (server figure first).
   const progressPercentage =
@@ -511,141 +543,16 @@ export default function EpisodeInfoPage() {
             </TouchableOpacity>
           </View>
 
-          {/* Guest Stars Section */}
-          {episode?.guestStars && episode.guestStars.length > 0 && (
-            <View style={styles.castContainer}>
-              <Text style={styles.castTitle}>Guest Stars</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.castList}
-              >
-                {episode?.guestStars.map((actor, index) => (
-                  <View
-                    key={`guest-${actor.id ?? actor.name}-${index}`}
-                    style={styles.castMember}
-                  >
-                    <View style={styles.castImageContainer}>
-                      {actor.profile_path &&
-                      actor.profile_path.trim() !== "" &&
-                      actor.profile_path !== null ? (
-                        <OptimizedImage
-                          source={{
-                            uri: tmdbProfileUrl(actor.profile_path, "w500"),
-                          }}
-                          style={styles.castImage}
-                          contentFit="cover"
-                          priority="normal"
-                          width={120}
-                          quality={75}
-                        />
-                      ) : (
-                        <View
-                          style={[styles.castImage, styles.castPlaceholder]}
-                        >
-                          <Ionicons
-                            name="person"
-                            size={40}
-                            color={Colors.dark.videoDescriptionText}
-                          />
-                        </View>
-                      )}
-                    </View>
-                    <View style={styles.castInfo}>
-                      <Text style={styles.castName} numberOfLines={2}>
-                        {actor.name}
-                      </Text>
-                      {actor.character && (
-                        <Text style={styles.castCharacter} numberOfLines={2}>
-                          {actor.character}
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-                ))}
-                {moreGuestStars > 0 && (
-                  <View style={styles.castMember}>
-                    <View
-                      style={[
-                        styles.castImageContainer,
-                        styles.castPlaceholder,
-                      ]}
-                    >
-                      <Text style={styles.castMoreText}>+{moreGuestStars}</Text>
-                    </View>
-                  </View>
-                )}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Cast Section */}
-          {episode?.cast && episode.cast.length > 0 && (
-            <View style={styles.castContainer}>
-              <Text style={styles.castTitle}>Cast</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.castList}
-              >
-                {episode?.cast.map((actor, index) => (
-                  <View
-                    key={`cast-${actor.id ?? actor.name}-${index}`}
-                    style={styles.castMember}
-                  >
-                    <View style={styles.castImageContainer}>
-                      {actor.profile_path &&
-                      actor.profile_path.trim() !== "" &&
-                      actor.profile_path !== null ? (
-                        <OptimizedImage
-                          source={{
-                            uri: tmdbProfileUrl(actor.profile_path, "w200"),
-                          }}
-                          style={styles.castImage}
-                          contentFit="cover"
-                          priority="normal"
-                          width={120}
-                          quality={75}
-                        />
-                      ) : (
-                        <View
-                          style={[styles.castImage, styles.castPlaceholder]}
-                        >
-                          <Ionicons
-                            name="person"
-                            size={40}
-                            color={Colors.dark.videoDescriptionText}
-                          />
-                        </View>
-                      )}
-                    </View>
-                    <View style={styles.castInfo}>
-                      <Text style={styles.castName} numberOfLines={2}>
-                        {actor.name}
-                      </Text>
-                      {actor.character && (
-                        <Text style={styles.castCharacter} numberOfLines={2}>
-                          {actor.character}
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-                ))}
-                {moreCast > 0 && (
-                  <View style={styles.castMember}>
-                    <View
-                      style={[
-                        styles.castImageContainer,
-                        styles.castPlaceholder,
-                      ]}
-                    >
-                      <Text style={styles.castMoreText}>+{moreCast}</Text>
-                    </View>
-                  </View>
-                )}
-              </ScrollView>
-            </View>
-          )}
+          {/* The cast, in the website's groups: guests, then the series */}
+          {castSections.map((group) => (
+            <MobileCastRail
+              key={group.id}
+              group={group}
+              heading={group.label}
+              limit={CAST_RAIL_PEOPLE}
+              onSeeAll={() => handleSeeAllCast(group.id)}
+            />
+          ))}
         </View>
       </ScrollView>
 
@@ -909,64 +816,5 @@ const styles = StyleSheet.create({
     color: Colors.dark.whiteText,
     fontSize: 16,
     fontWeight: "600",
-  },
-
-  // Cast section styles
-  castContainer: {
-    marginBottom: 24,
-  },
-  castTitle: {
-    color: Colors.dark.whiteText,
-    fontSize: 18,
-    fontWeight: "bold",
-    marginBottom: 16,
-  },
-  castList: {
-    gap: 16,
-    paddingHorizontal: 4,
-  },
-  castMember: {
-    width: 80,
-  },
-  castImageContainer: {
-    borderRadius: 8,
-    elevation: 2,
-    height: 120,
-    marginBottom: 8,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    width: 80,
-  },
-  castImage: {
-    height: "100%",
-    width: "100%",
-  },
-  castInfo: {
-    alignItems: "center",
-  },
-  castName: {
-    color: Colors.dark.whiteText,
-    fontSize: 12,
-    fontWeight: "600",
-    marginBottom: 2,
-    textAlign: "center",
-  },
-  castCharacter: {
-    color: Colors.dark.videoDescriptionText,
-    fontSize: 11,
-    textAlign: "center",
-  },
-  castMoreText: {
-    color: Colors.dark.whiteText,
-    fontSize: 18,
-    fontWeight: "bold",
-  },
-  castPlaceholder: {
-    alignItems: "center",
-    backgroundColor: Colors.dark.cardBackground,
-    justifyContent: "center",
   },
 });
