@@ -1126,6 +1126,9 @@ export default function WatchPage() {
           qualityBadge={qualityBadge}
           titleRecord={effectiveVideoData}
           directPlayInfo={directPlayInfo}
+          // The title as /media was asked for it: the Cast popup asks the
+          // same title for the people past its first 24.
+          castRequest={directPlayInfoParams}
           episodes={params.type === "tv" ? episodes : undefined}
           seasonNumber={params.type === "tv" ? currentSeasonNumber : undefined}
           currentEpisodeNumber={effectiveEpisodeNumber}

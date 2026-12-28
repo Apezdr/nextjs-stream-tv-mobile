@@ -137,6 +137,17 @@ export const queryKeys = {
     episode?: number;
   }) => [...queryKeys.content(), "credits", "title", params] as const,
 
+  // The rest of one group of a title's cast, a page at a time, from where
+  // the people /media sent end (`start`)
+  castPages: (params: {
+    mediaType: string;
+    mediaId: string;
+    season?: number;
+    episode?: number;
+    group: string;
+    start: number;
+  }) => [...queryKeys.content(), "cast", params] as const,
+
   // Calendar queries
   calendar: (endpoint: "sonarr" | "radarr") =>
     [...queryKeys.content(), "calendar", endpoint] as const,

@@ -69,7 +69,7 @@ import {
   pickDefaultCaptionLabel,
 } from "@/src/utils/autoCaptions";
 import { tvCaptionPlacement } from "@/src/utils/captionPlacement";
-import { castGroups } from "@/src/utils/cast";
+import { CastRequest, castGroups } from "@/src/utils/cast";
 import { hasCredits } from "@/src/utils/credits";
 import {
   EPISODE_OVERLAY_HEIGHT,
@@ -172,6 +172,9 @@ interface StandaloneVideoControlsProps {
   // the file.
   titleRecord?: TitleRecord;
   directPlayInfo?: DirectPlayInfo | null;
+  // What names the playing title to the server, for the Cast popup: the
+  // people past the ones `titleRecord` holds are asked for with it.
+  castRequest?: CastRequest | null;
 }
 
 // Self-contained video controls that get time data directly from player.
@@ -206,6 +209,7 @@ const StandaloneVideoControls = memo(
     qualityBadge = null,
     titleRecord = null,
     directPlayInfo = null,
+    castRequest = null,
   }: StandaloneVideoControlsProps) => {
     // Get dynamic dimensions
     const { window } = useDimensions();
@@ -1183,6 +1187,7 @@ const StandaloneVideoControls = memo(
               time: infoTime,
               description: infoDescription,
               cast: infoCast,
+              castRequest,
               playback: infoPlayback,
               upNext: upNextLabel
                 ? { label: upNextLabel, onPress: handleUpNext }
@@ -1202,6 +1207,7 @@ const StandaloneVideoControls = memo(
         infoTime,
         infoDescription,
         infoCast,
+        castRequest,
         infoPlayback,
         upNextLabel,
         handleUpNext,

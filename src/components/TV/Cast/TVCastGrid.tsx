@@ -5,20 +5,45 @@
 // cast grid draws them. Who is in a group, and what stands in for a missing
 // photo, is decided in src/utils/cast.ts.
 //
-// Every face takes the focus: a remote cannot scroll, and the list the grid
-// sits in follows the focus down it. Pressing one does nothing.
+// Every face takes the focus: a remote cannot scroll, and the list follows
+// the focus down. Pressing one does nothing.
+//
+// The grid is its own list, and a long cast is never all there. Only the
+// rows near the focus are drawn (a series can list hundreds of people, each
+// with a picture), and the people past the first 24 are asked for a page at
+// a time as the focus nears the end of those held (`onLoadMore`): there is
+// nothing to press to see everyone.
 //
 // Sizes follow the TV Settings screen (13 dp secondary text on a 960×540 dp
 // canvas).
-import { memo, Ref } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  memo,
+  ReactElement,
+  Ref,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  FlatList,
+  Pressable,
+  StyleProp,
+  StyleSheet,
+  Text,
+  View,
+  ViewStyle,
+} from "react-native";
 
 import OptimizedImage from "@/src/components/common/OptimizedImage";
 import {
   CastGroup,
   CastPerson,
+  CastRow,
   castInitials,
   castRemainderLine,
+  castRows,
+  castWantsMore,
 } from "@/src/utils/cast";
 
 export const CAST_COLORS = {
@@ -36,6 +61,23 @@ export const CAST_COLORS = {
 /** A portrait's width and height, in dp. */
 export const CAST_FACE_SIZE = 64;
 
+/** What the list says under the faces while a page is on its way. */
+export const CAST_LOADING_MORE = "Loading more…";
+
+// The line under the faces, in dp: its text and the space above and below.
+const LINE_TEXT = 18;
+const LINE_ABOVE = 10;
+const LINE_BELOW = 8;
+
+// Rows drawn as the list opens: the first screen and the two rows below it.
+const ROWS_AT_FIRST = 6;
+// Rows added in one pass as the focus moves on.
+const ROWS_PER_PASS = 4;
+// How much of the list stays drawn, in screens: three above and below the
+// one in view. A held key covers a screen in well under a second, and a row
+// that is not drawn cannot take the focus.
+const SCREENS_KEPT = 7;
+
 interface TVCastGridProps {
   group: CastGroup;
   /** Faces to a row. */
@@ -48,23 +90,40 @@ interface TVCastGridProps {
   autoFocusFirst?: boolean;
   /** The first face's node, so that the focus can be sent into the grid. */
   firstFaceRef?: Ref<View>;
+  /** The group has people past the ones held, and they can be asked for. */
+  hasMore?: boolean;
+  /** A page of them is on its way. */
+  loadingMore?: boolean;
+  /** Asked for as the focus nears the end of the people held. */
+  onLoadMore?: () => void;
+  /** Drawn above the faces, and scrolls away with them. */
+  header?: ReactElement | null;
+  /**
+   * The box the list is in: what bounds it, so that it scrolls. The list is
+   * as tall as its faces, up to this box.
+   */
+  style?: StyleProp<ViewStyle>;
+  contentContainerStyle?: StyleProp<ViewStyle>;
 }
 
 const Face = memo(
   ({
     person,
+    index,
     width,
     size,
     preferred,
     faceRef,
-    testID,
+    onFocus,
   }: {
     person: CastPerson;
+    /** Where the person is in the group's people. */
+    index: number;
     width: `${number}%`;
     size: number;
     preferred: boolean;
     faceRef?: Ref<View>;
-    testID: string;
+    onFocus: (index: number) => void;
   }) => (
     <Pressable
       ref={faceRef}
@@ -73,13 +132,14 @@ const Face = memo(
         { width },
         focused && styles.faceFocused,
       ]}
+      onFocus={() => onFocus(index)}
       focusable
       isTVSelectable
       hasTVPreferredFocus={preferred}
       accessibilityLabel={
         person.character ? `${person.name}, ${person.character}` : person.name
       }
-      testID={testID}
+      testID={`cast-face-${index}`}
     >
       {({ focused }) => (
         <>
@@ -121,6 +181,45 @@ const Face = memo(
 );
 Face.displayName = "Face";
 
+const FaceRow = memo(
+  ({
+    row,
+    width,
+    size,
+    preferFirst,
+    firstFaceRef,
+    onFaceFocus,
+  }: {
+    row: CastRow;
+    width: `${number}%`;
+    size: number;
+    preferFirst: boolean;
+    firstFaceRef?: Ref<View>;
+    onFaceFocus: (index: number) => void;
+  }) => (
+    <View style={styles.row}>
+      {row.people.map((person, column) => {
+        const index = row.first + column;
+        return (
+          <Face
+            key={person.key}
+            person={person}
+            index={index}
+            width={width}
+            size={size}
+            preferred={preferFirst && index === 0}
+            faceRef={index === 0 ? firstFaceRef : undefined}
+            onFocus={onFaceFocus}
+          />
+        );
+      })}
+    </View>
+  ),
+);
+FaceRow.displayName = "FaceRow";
+
+const rowKey = (row: CastRow) => row.key;
+
 const TVCastGrid = memo(
   ({
     group,
@@ -128,29 +227,106 @@ const TVCastGrid = memo(
     faceSize = CAST_FACE_SIZE,
     autoFocusFirst = false,
     firstFaceRef,
+    hasMore = false,
+    loadingMore = false,
+    onLoadMore,
+    header = null,
+    style,
+    contentContainerStyle,
   }: TVCastGridProps) => {
     const width = `${100 / columns}%` as const;
-    const remainder = castRemainderLine(group);
+
+    // The rows of the last drawing, for castRows to hand back the ones that
+    // have not changed. Only read to save work: a row is reused when it
+    // holds the very same people, whichever drawing it came from.
+    const drawnRows = useRef<CastRow[]>([]);
+    const rows = useMemo(() => {
+      drawnRows.current = castRows(group.people, columns, drawnRows.current);
+      return drawnRows.current;
+    }, [group.people, columns]);
+
+    // Read by the focus handler through a ref, so that a page arriving does
+    // not hand every face a new handler and redraw the faces in view.
+    const paging = useRef({ hasMore, loadingMore, onLoadMore, count: 0 });
+    paging.current = {
+      hasMore,
+      loadingMore,
+      onLoadMore,
+      count: group.people.length,
+    };
+    const handleFaceFocus = useCallback(
+      (index: number) => {
+        const held = paging.current;
+        if (
+          held.hasMore &&
+          !held.loadingMore &&
+          held.onLoadMore &&
+          castWantsMore(index, held.count, columns)
+        ) {
+          held.onLoadMore();
+        }
+      },
+      [columns],
+    );
+
+    const renderRow = useCallback(
+      ({ item }: { item: CastRow }) => (
+        <FaceRow
+          row={item}
+          width={width}
+          size={faceSize}
+          preferFirst={autoFocusFirst}
+          firstFaceRef={firstFaceRef}
+          onFaceFocus={handleFaceFocus}
+        />
+      ),
+      [width, faceSize, autoFocusFirst, firstFaceRef, handleFaceFocus],
+    );
+
+    // While the rest can still be had the list says nothing: the heading
+    // has the count, and the faces keep coming. The line's place is kept
+    // all the same, in a list that has more to bring or has grown since it
+    // was drawn. A list draws a new page's rows a frame after the page
+    // lands: with the line gone in that frame the list was shorter than
+    // its scroll position, and Android moved it (21 dp, with the focus on
+    // the last row and "Loading more…" showing).
+    const [countAtFirst] = useState(group.people.length);
+    const keepsLine = hasMore || group.people.length > countAtFirst;
+    const remainder = hasMore ? null : castRemainderLine(group);
+    const footer = loadingMore ? (
+      <Text style={styles.line} testID="cast-loading">
+        {CAST_LOADING_MORE}
+      </Text>
+    ) : remainder ? (
+      <Text style={styles.line} testID="cast-remainder">
+        {remainder}
+      </Text>
+    ) : keepsLine ? (
+      <View style={styles.linePlace} testID="cast-line-place" />
+    ) : null;
+
     return (
-      <View>
-        <View style={styles.grid}>
-          {group.people.map((person, index) => (
-            <Face
-              key={person.key}
-              person={person}
-              width={width}
-              size={faceSize}
-              preferred={autoFocusFirst && index === 0}
-              faceRef={index === 0 ? firstFaceRef : undefined}
-              testID={`cast-face-${index}`}
-            />
-          ))}
-        </View>
-        {remainder ? (
-          <Text style={styles.remainder} testID="cast-remainder">
-            {remainder}
-          </Text>
-        ) : null}
+      // The box is a view of the grid's own. On TV a list is drawn inside a
+      // focus guide that takes no style, so a `style` on the list reaches
+      // only the scroller within it: `flex: 1` there left the list 1 dp
+      // tall. Left without a style, the scroller shrinks to this box.
+      <View style={style}>
+        <FlatList
+          data={rows}
+          keyExtractor={rowKey}
+          renderItem={renderRow}
+          ListHeaderComponent={header}
+          ListFooterComponent={footer}
+          contentContainerStyle={contentContainerStyle}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={ROWS_AT_FIRST}
+          maxToRenderPerBatch={ROWS_PER_PASS}
+          windowSize={SCREENS_KEPT}
+          // On by default on Android, where it takes the rows out of view
+          // out of the native tree: the focus then finds nothing to move to
+          // on the way back up (react-native-tvos #666).
+          removeClippedSubviews={false}
+        />
       </View>
     );
   },
@@ -180,14 +356,21 @@ const styles = StyleSheet.create({
   faceFocused: {
     backgroundColor: CAST_COLORS.focusPlate,
   },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-  },
   initials: {
     color: CAST_COLORS.initials,
     fontSize: 18,
     fontWeight: "600",
+  },
+  line: {
+    color: CAST_COLORS.textSecondary,
+    fontSize: 13,
+    lineHeight: LINE_TEXT,
+    paddingBottom: LINE_BELOW,
+    paddingTop: LINE_ABOVE,
+    textAlign: "center",
+  },
+  linePlace: {
+    height: LINE_ABOVE + LINE_TEXT + LINE_BELOW,
   },
   name: {
     color: CAST_COLORS.text,
@@ -208,11 +391,7 @@ const styles = StyleSheet.create({
   portraitFocused: {
     borderColor: CAST_COLORS.focus,
   },
-  remainder: {
-    color: CAST_COLORS.textSecondary,
-    fontSize: 13,
-    paddingBottom: 8,
-    paddingTop: 10,
-    textAlign: "center",
+  row: {
+    flexDirection: "row",
   },
 });

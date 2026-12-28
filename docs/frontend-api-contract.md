@@ -111,6 +111,7 @@ Since the 27 September 2026 server release, these GETs return a **weak** ETag
 | `/notifications`, `HEAD /notifications?count=true` | Not called by the app yet |
 | `/sync/pullPlayback` | Not called by the app yet |
 | `/watchlist?action=status` | Rate-limited: `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `Retry-After` on 429 |
+| `/media/cast` | `Cache-Control: private, no-cache`. Not in a server release yet (§7.3) |
 | `/api/status` | `Cache-Control: no-store` from server commit `0fe6d6a` (2026-10-10; live once the production image is rebuilt). Before that it sent no `Cache-Control` at all; the client defeats OS caches itself either way (§14) |
 
 Everything else is `no-store, private` (including `/media` and
@@ -803,6 +804,33 @@ When `isTVdevice` is omitted/false:
 Since the 2026-10-24 server release every `/media` response carries at most 24 people in `cast`, and at most 24 in an episode's `guestStars`, main cast first. Each person has only `id`, `name`, `character` and `profile_path`. `castCount` and `guestStarsCount` hold the full totals. `metadata.cast`, `metadata.guest_stars` and `metadata.recurring_cast` are not sent. Read `cast` and `guestStars` at the top level.
 
 This client: the info screens read `cast || metadata.cast`, so the first operand wins and the mobile one still shows its first 10. The mobile episode screen shows a "+N" tile after the guest stars (and after the cast) when the count exceeds the people sent.
+
+**The rest of a list: `GET /api/authenticated/media/cast`.** One of the two lists, a page at a time. On the server's `feat/media-cast-route` (`nextjs-stream` PR #50), not merged as of 2026-12-27; a server without it answers 404.
+
+| Parameter | Values |
+| --- | --- |
+| `mediaType` | `movie` or `tv` |
+| `mediaId` | The id sent to `/media`. `mediaOriginalTitle` works too, and wins when both are sent |
+| `season`, `episode` | Both for an episode's lists; neither for the film's or the show's |
+| `group` | `cast` or `guestStars`: the `/media` field the list continues |
+| `offset` | Default 0. The app sends the number of people it has received |
+| `limit` | Default 48, at most 100. A value out of range is brought into range, not refused |
+
+Response: `{ total, people: [{ id, name, character, profile_path }] }`. The server reads the list with the code that cuts `/media`'s, so the people, their order, their fields and the count are the same, and `offset=24` continues the list `/media` cut.
+
+| Case | Answer |
+| --- | --- |
+| The title has no such group, or `offset` is at or past the end | 200 with `people: []` and the true `total` |
+| `mediaType` or `group` missing or unknown, no title named, `season` without `episode` | 400 |
+| No such title, or one outside the caller's library scope | 404 |
+| The read failed | 500, never an empty list |
+
+Two rules for a client:
+
+- Move `offset` on by the people received, not the people shown. The list and `total` include people without a name, whom no client shows.
+- One person can be listed twice, for two roles, and both entries count in `total`. Do not drop a repeated `id`.
+
+This client (TV only; the mobile app does not call the route): `useCastGroup` in `src/data/hooks/queries/useCastQueries.ts`, with the rules in `src/utils/cast.ts`. A cast view opens on the people `/media` sent and asks for nothing. The next 48 are asked for when the focus is in one of the last two rows of the people held, and there is nothing to press. Pages stay in the query cache for an hour, so opening the list again asks for nothing. Any failure, the 404 of a server without the route included, ends the asking while that view is open: the list keeps its people and ends with "The first 24 of 183".
 
 ### 7.4 Credits & licenses — `credits`, `/credits`, `/credits/availability`
 
