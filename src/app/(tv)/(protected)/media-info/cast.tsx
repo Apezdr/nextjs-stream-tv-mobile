@@ -21,6 +21,11 @@ import { titleCreditsKey } from "@/src/utils/credits";
 /** Faces to a row on the full screen. */
 const COLUMNS = 8;
 const FACE_SIZE = 72;
+/**
+ * The list reaches the bottom of the screen: the row in focus keeps this
+ * far from it, in dp (a TV may not show its outermost edge).
+ */
+const FOCUS_MARGIN = 28;
 
 /**
  * One title's cast, full screen: faces, names and who they play, in the
@@ -131,6 +136,7 @@ export default function TitleCastPage() {
           hasMore={hasMore}
           loadingMore={loadingMore}
           onLoadMore={loadMore}
+          focusMargin={FOCUS_MARGIN}
           style={styles.list}
           contentContainerStyle={styles.scrollContent}
         />

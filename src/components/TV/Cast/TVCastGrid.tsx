@@ -99,6 +99,13 @@ interface TVCastGridProps {
   /** Drawn above the faces, and scrolls away with them. */
   header?: ReactElement | null;
   /**
+   * Room kept, in dp, between the face in focus and the list's edge as the
+   * list moves for the focus; what is past the bottom edge fades over it.
+   * For a list that reaches the edge of the screen: left to itself Android
+   * stops with the row in focus flush against that edge. Android only.
+   */
+  focusMargin?: number;
+  /**
    * The box the list is in: what bounds it, so that it scrolls. The list is
    * as tall as its faces, up to this box.
    */
@@ -231,6 +238,7 @@ const TVCastGrid = memo(
     loadingMore = false,
     onLoadMore,
     header = null,
+    focusMargin = 0,
     style,
     contentContainerStyle,
   }: TVCastGridProps) => {
@@ -305,6 +313,14 @@ const TVCastGrid = memo(
       <View style={styles.linePlace} testID="cast-line-place" />
     ) : null;
 
+    // Android moves a list for the focus until the view in focus clears
+    // the list's fading edges, so an edge that fades is also a margin. Only
+    // the bottom one is drawn: the top keeps its room without a fade.
+    const fadingEdge = useMemo(
+      () => (focusMargin > 0 ? { start: 0, end: focusMargin } : undefined),
+      [focusMargin],
+    );
+
     return (
       // The box is a view of the grid's own. On TV a list is drawn inside a
       // focus guide that takes no style, so a `style` on the list reaches
@@ -319,6 +335,7 @@ const TVCastGrid = memo(
           ListFooterComponent={footer}
           contentContainerStyle={contentContainerStyle}
           showsVerticalScrollIndicator={false}
+          fadingEdgeLength={fadingEdge}
           initialNumToRender={ROWS_AT_FIRST}
           maxToRenderPerBatch={ROWS_PER_PASS}
           windowSize={SCREENS_KEPT}
