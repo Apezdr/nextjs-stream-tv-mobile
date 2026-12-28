@@ -39,6 +39,7 @@ import {
   DirectPlayInfo,
   DirectPlayInfoParams,
 } from "@/src/data/types/directPlay.types";
+import type { CastRequest } from "@/src/utils/cast";
 import { generateUserAgent } from "@/src/utils/deviceInfo";
 
 // Media details responses carry the playback videoURL, which the server can
@@ -235,6 +236,40 @@ export const contentService = {
         // schedule; the transport must not retry it or trip the breaker.
         expectedStatuses: [504],
       },
+    );
+  },
+
+  /**
+   * One page of one group of a title's cast, from `offset` in the list
+   * `/media` cut its first people from (contract §7.3). The body is returned
+   * as it arrived; `parseCastPage` reads it. A 404 is a server without the
+   * route, or a title this viewer may not see: a normal outcome, with no
+   * transport retry and no health report.
+   */
+  getCastPage: async (
+    params: CastRequest & {
+      group: "cast" | "guestStars";
+      offset: number;
+      limit: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<unknown> => {
+    const { mediaType, mediaId, season, episode, group, offset, limit } =
+      params;
+
+    const queryParams = buildQueryParams({
+      mediaType,
+      mediaId,
+      season,
+      episode,
+      group,
+      offset,
+      limit,
+    });
+
+    return enhancedApiClient.get<unknown>(
+      `${API_ENDPOINTS.CONTENT.MEDIA_CAST}${queryParams}`,
+      { expectedStatuses: [404], signal },
     );
   },
 

@@ -8,6 +8,7 @@ jest.mock("@react-native-async-storage/async-storage", () =>
 // The icon font loads on a promise, which would resolve after the test.
 jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AudioTrack } from "expo-video";
 import React from "react";
 import { StyleSheet, Text } from "react-native";
@@ -31,6 +32,7 @@ import {
   SUBTITLE_BACKGROUND_OPTIONS,
   SUBTITLE_STYLES,
 } from "@/src/constants/subtitleStyles";
+import { contentService } from "@/src/data/services/contentService";
 import type { Credits } from "@/src/data/types/content.types";
 import { AudioFormatOption } from "@/src/hooks/useAudioFormats";
 import { useCaptionGenerationStore } from "@/src/stores/captionGenerationStore";
@@ -40,13 +42,18 @@ import { PlayerPanelTab } from "@/src/utils/playerPanel";
 // Every panel a test opens is closed after it, so none is left listening
 // to the store during the next test.
 const opened = new Set<ReactTestRenderer>();
+// The Cast popup keeps the pages of a long cast in the query cache.
+let queryClient: QueryClient;
 
 beforeEach(() => {
   useCaptionGenerationStore.setState({ byUrl: {}, retries: {} });
+  queryClient = new QueryClient();
 });
 afterEach(() => {
   act(() => opened.forEach((renderer) => renderer.unmount()));
   opened.clear();
+  queryClient.clear();
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
@@ -176,13 +183,18 @@ function open(overrides: Overrides = {}) {
     ...base,
     ...(typeof overrides === "function" ? overrides(base) : overrides),
   };
+  const tree = (shown: PlayerSettingsPanelProps) => (
+    <QueryClientProvider client={queryClient}>
+      <PlayerSettingsPanel {...shown} />
+    </QueryClientProvider>
+  );
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(<PlayerSettingsPanel {...props} />);
+    renderer = create(tree(props));
   });
   opened.add(renderer);
   const update = (next: Partial<PlayerSettingsPanelProps>) =>
-    act(() => renderer.update(<PlayerSettingsPanel {...props} {...next} />));
+    act(() => renderer.update(tree({ ...props, ...next })));
   return { renderer, root: renderer.root, calls, base, update };
 }
 
@@ -1225,6 +1237,55 @@ describe("the player's settings panel", () => {
         ).toEqual([]);
         expect(lines(popup)).toContain("Cast · 1");
         expect(takingFocus(popup)).toEqual(["Matthew Rhys, Plays 1"]);
+      });
+
+      it("brings the rest of a long cast as the focus goes down it, with nothing to press", async () => {
+        const castPage = jest
+          .spyOn(contentService, "getCastPage")
+          .mockResolvedValue({
+            total: 30,
+            people: [
+              { id: 25, name: "Dale Dickey", character: "Plays 25" },
+              { id: 26, name: "Kevin Carroll", character: "Plays 26" },
+            ],
+          });
+        const names = Array.from({ length: 24 }, (_, index) => `P${index + 1}`);
+        const { root } = openInfo({
+          cast: castGroups(
+            { cast: people(...names), castCount: 30 },
+            { isEpisode: false },
+          ),
+          castRequest: { mediaType: "movie", mediaId: "film-1" },
+        });
+        press(root, "Cast");
+        const [popup] = root.findAllByProps({ testID: "info-popup-cast" });
+        // Opening it asks for nothing, and it says nothing of the rest.
+        expect(castPage).not.toHaveBeenCalled();
+        expect(faces(popup)).toHaveLength(24);
+        expect(lines(popup)).not.toContain("The first 24 of 30");
+
+        // Five to a row: the fourth row is two from the end.
+        act(() => row(popup, "P16, Plays 16").props.onFocus());
+        expect(castPage).toHaveBeenCalledTimes(1);
+        expect(castPage.mock.calls[0][0]).toEqual({
+          mediaType: "movie",
+          mediaId: "film-1",
+          season: undefined,
+          episode: undefined,
+          group: "cast",
+          offset: 24,
+          limit: 48,
+        });
+        for (let turn = 0; turn < 50 && faces(popup).length < 26; turn += 1) {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 2));
+          });
+        }
+        expect(
+          faces(popup)
+            .map((node) => lines(node)[1])
+            .slice(23),
+        ).toEqual(["P24", "Dale Dickey", "Kevin Carroll"]);
       });
 
       it("opens the title's credits without leaving the player", () => {

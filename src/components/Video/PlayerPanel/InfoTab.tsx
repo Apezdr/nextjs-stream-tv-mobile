@@ -30,7 +30,7 @@ import {
 
 import TVCreditsList from "@/src/components/TV/Credits/TVCreditsList";
 import type { Credits } from "@/src/data/types/content.types";
-import { CastGroup, castSummaryLine } from "@/src/utils/cast";
+import { CastGroup, CastRequest, castSummaryLine } from "@/src/utils/cast";
 import { hasCredits } from "@/src/utils/credits";
 import type {
   FileInfoSection,
@@ -57,6 +57,11 @@ export interface InfoTabProps {
    * opens their faces.
    */
   cast?: readonly CastGroup[] | null;
+  /**
+   * What names the title to the server: the Cast popup asks it for the
+   * people past the ones `cast` holds.
+   */
+  castRequest?: CastRequest | null;
   /** The picture and sound that are playing, beside the file's. */
   playback?: readonly PlaybackFactsColumn[] | null;
   /** The season's next episode, and what plays it. */
@@ -166,6 +171,7 @@ export const InfoList = memo(
     time,
     description,
     cast,
+    castRequest,
     playback,
     upNext,
     fileInfo,
@@ -339,6 +345,7 @@ export const InfoList = memo(
         {popup === "cast" && hasCast ? (
           <CastPopup
             groups={castGroups}
+            request={castRequest}
             subtitle={popupSubtitle}
             onClose={closePopup}
           />

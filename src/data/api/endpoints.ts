@@ -18,6 +18,9 @@ export const API_ENDPOINTS = {
     COUNT: "/api/authenticated/count",
     MEDIA: "/api/authenticated/media",
     DIRECT_INFO: "/api/authenticated/media/direct-info",
+    // One group of a title's cast past the people /media sends, a page at a
+    // time (contract §7.3). 404 on a server without the route.
+    MEDIA_CAST: "/api/authenticated/media/cast",
     SUBTITLES: "/api/authenticated/subtitles",
     // State of a caption generation job: `${CAPTION_JOBS}/<jobId>` (contract §13.1)
     CAPTION_JOBS: "/api/authenticated/captions/jobs",

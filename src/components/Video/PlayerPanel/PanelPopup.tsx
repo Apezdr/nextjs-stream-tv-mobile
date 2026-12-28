@@ -29,6 +29,14 @@ import {
 /** The space between the popup and the settings panel beside it. */
 export const PANEL_POPUP_GAP = 12;
 
+/**
+ * The box and the content padding of the popup's list. A list that scrolls
+ * itself (`selfScrolling`) takes them as its own, so that it shrinks to the
+ * window as the built-in list does.
+ */
+export const PANEL_POPUP_BODY = { flexShrink: 1 } as const;
+export const PANEL_POPUP_LIST = { paddingVertical: 4 } as const;
+
 interface PanelPopupProps {
   title: string;
   /** What it is about: the film, or the show and the episode. */
@@ -44,6 +52,12 @@ interface PanelPopupProps {
    * its top: one list has replaced another.
    */
   listKey?: string;
+  /**
+   * What it holds is a list of its own, which draws only the rows near the
+   * focus: it is placed as it is, not inside the popup's list (a list
+   * inside a list draws every row).
+   */
+  selfScrolling?: boolean;
   children: ReactNode;
   testID?: string;
 }
@@ -55,6 +69,7 @@ export const PanelPopup = memo(
     onClose,
     toolbar = null,
     listKey,
+    selfScrolling = false,
     children,
     testID,
   }: PanelPopupProps) => (
@@ -78,14 +93,18 @@ export const PanelPopup = memo(
             ) : null}
           </View>
           {toolbar ? <View style={styles.toolbar}>{toolbar}</View> : null}
-          <ScrollView
-            key={listKey}
-            style={styles.body}
-            contentContainerStyle={styles.list}
-            showsVerticalScrollIndicator={false}
-          >
-            {children}
-          </ScrollView>
+          {selfScrolling ? (
+            children
+          ) : (
+            <ScrollView
+              key={listKey}
+              style={styles.body}
+              contentContainerStyle={styles.list}
+              showsVerticalScrollIndicator={false}
+            >
+              {children}
+            </ScrollView>
+          )}
           <View style={styles.hints}>
             <Ionicons
               name="arrow-undo"
@@ -114,9 +133,7 @@ const styles = StyleSheet.create({
     paddingRight: PLAYER_PANEL_MARGIN + PLAYER_PANEL_WIDTH + PANEL_POPUP_GAP,
     paddingTop: PLAYER_PANEL_MARGIN,
   },
-  body: {
-    flexShrink: 1,
-  },
+  body: PANEL_POPUP_BODY,
   // Solid, unlike the panel: the captions are drawn beside the panel, which
   // is under this window, and one showing through it could not be read.
   card: {
@@ -151,9 +168,7 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     paddingHorizontal: 12,
   },
-  list: {
-    paddingVertical: 4,
-  },
+  list: PANEL_POPUP_LIST,
   subtitle: {
     color: PANEL_COLORS.textSecondary,
     fontSize: 13,

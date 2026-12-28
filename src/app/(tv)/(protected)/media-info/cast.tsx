@@ -1,8 +1,7 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BackHandler,
-  ScrollView,
   StyleSheet,
   Text,
   TVFocusGuideView,
@@ -14,8 +13,9 @@ import TVCastTabStrip from "@/src/components/TV/Cast/TVCastTabStrip";
 import { FullScreenNotice } from "@/src/components/TV/FullScreenNotice";
 import { Colors } from "@/src/constants/Colors";
 import { useTVAppState } from "@/src/context/TVAppStateContext";
+import { useCastGroup } from "@/src/data/hooks/queries/useCastQueries";
 import { useCastViewStore } from "@/src/stores/castViewStore";
-import { castGroupHeading } from "@/src/utils/cast";
+import { CastRequest, castGroupHeading } from "@/src/utils/cast";
 import { titleCreditsKey } from "@/src/utils/credits";
 
 /** Faces to a row on the full screen. */
@@ -27,9 +27,11 @@ const FACE_SIZE = 72;
  * website's groups (src/utils/cast.ts).
  *
  * Opened from a media-info screen's Cast tile, which hands the cast it has
- * already loaded through castViewStore: no request. A film and a show have
- * one group; were an episode's cast handed, its groups would be tabs, as
- * they are in the player.
+ * already loaded through castViewStore: opening asks for nothing. A group
+ * with more people than were handed is continued a page at a time as the
+ * focus goes down it (useCastGroup). A film and a show have one group; were
+ * an episode's cast handed, its groups would be tabs, as they are in the
+ * player.
  */
 export default function TitleCastPage() {
   const { setMode } = useTVAppState();
@@ -54,6 +56,19 @@ export default function TitleCastPage() {
   const active = groups?.find((group) => group.id === activeId) ?? groups?.[0];
   const tabbed = !!groups && groups.length > 1;
 
+  // The title as its page asked /media for it: a film, or a show's own cast.
+  const request = useMemo<CastRequest | null>(
+    () =>
+      params.id && (params.type === "movie" || params.type === "tv")
+        ? { mediaType: params.type, mediaId: params.id }
+        : null,
+    [params.type, params.id],
+  );
+  const { group, hasMore, loadingMore, loadMore } = useCastGroup(
+    active,
+    request,
+  );
+
   const firstFace = useRef<View>(null);
   const enterFaces = useCallback(() => {
     firstFace.current?.requestTVFocus();
@@ -71,7 +86,7 @@ export default function TitleCastPage() {
     return () => sub.remove();
   }, [goBack]);
 
-  if (!groups || !active) {
+  if (!groups || !active || !group) {
     return (
       <View style={styles.container}>
         <FullScreenNotice
@@ -101,23 +116,24 @@ export default function TitleCastPage() {
             />
           </View>
         ) : (
-          <Text style={styles.heading}>{castGroupHeading(active)}</Text>
+          <Text style={styles.heading}>{castGroupHeading(group)}</Text>
         )}
       </View>
       <TVFocusGuideView autoFocus style={styles.listGuide}>
-        <ScrollView
+        <TVCastGrid
+          // A group that replaces another starts from its top.
           key={active.id}
+          group={group}
+          columns={COLUMNS}
+          faceSize={FACE_SIZE}
+          autoFocusFirst={!tabbed}
+          firstFaceRef={firstFace}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={loadMore}
+          style={styles.list}
           contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
-          <TVCastGrid
-            group={active}
-            columns={COLUMNS}
-            faceSize={FACE_SIZE}
-            autoFocusFirst={!tabbed}
-            firstFaceRef={firstFace}
-          />
-        </ScrollView>
+        />
       </TVFocusGuideView>
     </View>
   );
@@ -140,6 +156,9 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginTop: 6,
     textTransform: "uppercase",
+  },
+  list: {
+    flex: 1,
   },
   listGuide: {
     flex: 1,
