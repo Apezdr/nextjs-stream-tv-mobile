@@ -13,8 +13,21 @@ jest.mock("@/src/components/common/OptimizedImage", () => {
   return { __esModule: true, default: Picture };
 });
 
+// Another season's episodes come from the server: here, from the test.
+jest.mock("@/src/data/services/contentService", () => ({
+  contentService: { getTVMediaDetails: jest.fn() },
+}));
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
-import { Animated, Dimensions, Modal, StyleSheet, Text } from "react-native";
+import {
+  Animated,
+  Dimensions,
+  Modal,
+  StyleSheet,
+  Text,
+  TVFocusGuideView,
+} from "react-native";
 import {
   ReactTestInstance,
   ReactTestRenderer,
@@ -25,17 +38,23 @@ import {
 import EpisodeOverlay, {
   EPISODE_ROW_MOVE_MS,
   EpisodeOverlayProps,
+  SEASON_LINE_FADE_MS,
 } from "@/src/components/Video/EpisodeOverlay/EpisodeOverlay";
+import { queryKeys } from "@/src/data/query/queryKeys";
+import { contentService } from "@/src/data/services/contentService";
 import type {
   TVDeviceEpisode,
   WatchHistory,
 } from "@/src/data/types/content.types";
 import {
   EPISODE_PICTURE_WINDOW,
+  SEASON_LOAD_WAIT_MS,
   episodeRowEntryOffset,
   episodeRowOffset,
   episodeRowWidth,
 } from "@/src/utils/episodeOverlay";
+
+const seasonRequest = contentService.getTVMediaDetails as jest.Mock;
 
 const VIEWPORT = Dimensions.get("window").width;
 
@@ -78,10 +97,37 @@ function season(count = NAMES.length): TVDeviceEpisode[] {
   }));
 }
 
+/**
+ * Another season of the show: `finished` episodes watched to the end, the
+ * rest not started.
+ */
+function otherSeason(count: number, finished = 0): TVDeviceEpisode[] {
+  return Array.from({ length: count }, (_, index) => ({
+    episodeNumber: index + 1,
+    title: `Part ${index + 1}`,
+    thumbnail: `https://files.test/tv/Show/S02E${index + 1}.jpg`,
+    duration: 40 * 60_000,
+    description: "",
+    videoURL: `https://files.test/tv/Show/S02E${index + 1}.mp4`,
+    hdr: "10-bit SDR (BT.709)",
+    dimensions: "1920x1080",
+    watchHistory:
+      index < finished
+        ? history({ playbackTime: 2390, completed: true })
+        : undefined,
+  }));
+}
+
 const opened = new Set<ReactTestRenderer>();
+let queryClient: QueryClient;
+beforeEach(() => {
+  queryClient = new QueryClient();
+  seasonRequest.mockReset();
+});
 afterEach(() => {
   act(() => opened.forEach((renderer) => renderer.unmount()));
   opened.clear();
+  queryClient.clear();
   jest.useRealTimers();
 });
 
@@ -103,11 +149,18 @@ function open(overrides: Partial<EpisodeOverlayProps> = {}) {
   };
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(<EpisodeOverlay {...props} />);
+    renderer = create(
+      <QueryClientProvider client={queryClient}>
+        <EpisodeOverlay {...props} />
+      </QueryClientProvider>,
+    );
   });
   opened.add(renderer);
   return { renderer, root: renderer.root, calls, props };
 }
+
+/** A show of three seasons and its specials, the first season playing. */
+const SHOW = { showId: "show-1", seasons: [0, 1, 2, 3] };
 
 /** The components of one kind, by name: Pressable is wrapped on export. */
 const named = (root: ReactTestInstance, name: string) =>
@@ -116,7 +169,19 @@ const named = (root: ReactTestInstance, name: string) =>
     const type = node.type as { displayName?: string; name?: string };
     return (type.displayName ?? type.name) === name;
   });
-const cards = (root: ReactTestInstance) => named(root, "Pressable");
+const pressables = (root: ReactTestInstance, prefix: string) =>
+  named(root, "Pressable").filter((node) =>
+    String(node.props.testID).startsWith(prefix),
+  );
+const cards = (root: ReactTestInstance) => pressables(root, "episode-card-");
+const tabs = (root: ReactTestInstance) => pressables(root, "season-tab-");
+const tab = (root: ReactTestInstance, seasonNumber: number) => {
+  const found = tabs(root).find(
+    (node) => node.props.testID === `season-tab-${seasonNumber}`,
+  );
+  if (!found) throw new Error(`No tab for season ${seasonNumber}`);
+  return found;
+};
 const card = (root: ReactTestInstance, episodeNumber: number) => {
   const found = cards(root).find(
     (node) => node.props.testID === `episode-card-${episodeNumber}`,
@@ -139,8 +204,44 @@ const lines = (node: ReactTestInstance) =>
     .map((text) => text.props.children)
     .filter((children): children is string => typeof children === "string");
 
+/** Icons with a test id, under `node` (an icon is not drawn here). */
+const icons = (node: ReactTestInstance, testID: string) =>
+  node.findAll(
+    (child) => typeof child.type !== "string" && child.props.testID === testID,
+  );
+/** The up chevron before the season's name. */
+const seasonsMark = (root: ReactTestInstance) =>
+  icons(root, "episode-overlay-seasons-mark");
 const focus = (root: ReactTestInstance, episodeNumber: number) =>
   act(() => card(root, episodeNumber).props.onFocus());
+const focusSeason = (root: ReactTestInstance, seasonNumber: number) =>
+  act(() => tab(root, seasonNumber).props.onFocus());
+/** The focus rests on a tab long enough for its season to be asked for. */
+const rest = () =>
+  act(async () => {
+    await new Promise((resolve) =>
+      setTimeout(resolve, SEASON_LOAD_WAIT_MS + 40),
+    );
+  });
+/** Lets a request finish and the overlay take its answer. */
+async function settle(done: () => boolean) {
+  for (let turn = 0; turn < 100; turn += 1) {
+    if (done()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    });
+  }
+  throw new Error("The overlay never settled");
+}
+/**
+ * What a focus guide sends the focus to, by test id. (A view here is the
+ * test's stand-in, which keeps the props it was drawn with.)
+ */
+const sendsFocusTo = (root: ReactTestInstance) =>
+  root
+    .findAllByType(TVFocusGuideView)
+    .flatMap((guide) => guide.props.destinations ?? [])
+    .map((node: { props: { testID?: string } }) => node.props.testID);
 /** The episode whose card is drawn with the focus. */
 const focused = (root: ReactTestInstance) =>
   cards(root)
@@ -168,7 +269,9 @@ describe("EpisodeOverlay", () => {
   });
 
   it("opens on the card the focus was last on", () => {
-    const { root } = open({ lastFocusedEpisodeNumber: 6 });
+    const { root } = open({
+      lastFocused: { seasonNumber: 1, episodeNumber: 6 },
+    });
     expect(asking(root)).toEqual(["episode-card-6"]);
     expect(textOf(root, "episode-overlay-heading")).toBe("E6 · The Cannery");
   });
@@ -185,7 +288,7 @@ describe("EpisodeOverlay", () => {
     expect(textOf(root, "episode-overlay-heading")).toBe("E2 · Lodging");
     expect(textOf(root, "episode-overlay-action")).toBe("Resume");
     expect(lines(root)).toEqual(expect.arrayContaining(["37 min", "HDR"]));
-    expect(calls.onFocusEpisode).toHaveBeenLastCalledWith(props.episodes[1]);
+    expect(calls.onFocusEpisode).toHaveBeenLastCalledWith(props.episodes[1], 1);
     expect(calls.onActivity).toHaveBeenCalled();
 
     focus(root, 5);
@@ -329,5 +432,202 @@ describe("EpisodeOverlay", () => {
     }
     expect(sentTo()).toBe(episodeRowWidth(30) - VIEWPORT);
     timing.mockRestore();
+  });
+
+  describe("the seasons of a show with more than one", () => {
+    const answer = (episodes: TVDeviceEpisode[]) => ({ episodes });
+
+    it("offers none for a show with one season, or one it cannot ask about", () => {
+      const single = open({ showId: "show-1", seasons: [1] }).root;
+      expect(tabs(single)).toHaveLength(0);
+      expect(seasonsMark(single)).toHaveLength(0);
+
+      const unnamed = open({ seasons: [1, 2, 3] }).root;
+      expect(tabs(unnamed)).toHaveLength(0);
+      expect(lines(unnamed)).toContain("Season 1");
+    });
+
+    it("says UP changes the season, and has a tab for each to take the focus", () => {
+      const { root } = open(SHOW);
+      expect(seasonsMark(root)).toHaveLength(1);
+      expect(textOf(root, "episode-overlay-season")).toBe("Season 1");
+      expect(tabs(root).map((node) => node.props.testID)).toEqual([
+        "season-tab-0",
+        "season-tab-1",
+        "season-tab-2",
+        "season-tab-3",
+      ]);
+      expect(lines(tab(root, 0))).toEqual(["Specials"]);
+      // The season that is playing is marked on its tab, and only there.
+      expect(
+        tabs(root)
+          .filter((node) => icons(node, "season-tab-playing").length > 0)
+          .map((node) => node.props.testID),
+      ).toEqual(["season-tab-1"]);
+      expect(tab(root, 1).props.accessibilityLabel).toBe("Season 1, playing");
+      // The card still takes the focus as the overlay opens; no tab asks.
+      expect(asking(root)).toEqual(["episode-card-3"]);
+      expect(tabs(root).some((node) => node.props.hasTVPreferredFocus)).toBe(
+        false,
+      );
+      // Opening asks the server for nothing.
+      expect(seasonRequest).not.toHaveBeenCalled();
+    });
+
+    it("sends the focus from the cards to the tab of the season showing, and back to the card it left", () => {
+      const { root } = open(SHOW);
+      focus(root, 5);
+      expect(sendsFocusTo(root)).toEqual(["season-tab-1", "episode-card-5"]);
+    });
+
+    it("keeps the season's row, with no card in focus, while the focus is on its tab", () => {
+      const timing = jest.spyOn(Animated, "timing");
+      const { root, calls } = open(SHOW);
+      focus(root, 3);
+      focusSeason(root, 1);
+      expect(cards(root)).toHaveLength(8);
+      expect(focused(root)).toEqual([]);
+      expect(calls.onActivity).toHaveBeenCalledTimes(2);
+      // The line gives way to the seasons, and comes back with a card.
+      expect(timing.mock.calls[0][1]).toMatchObject({
+        toValue: 1,
+        duration: SEASON_LINE_FADE_MS,
+        useNativeDriver: true,
+      });
+      focus(root, 3);
+      expect(focused(root)).toEqual(["episode-card-3"]);
+      expect(timing.mock.calls[timing.mock.calls.length - 1][1]).toMatchObject({
+        toValue: 0,
+      });
+      expect(seasonRequest).not.toHaveBeenCalled();
+      timing.mockRestore();
+    });
+
+    it("shows another season once the focus has rested on its tab", async () => {
+      seasonRequest.mockResolvedValue(answer(otherSeason(6, 2)));
+      const { root } = open(SHOW);
+      focusSeason(root, 2);
+      // At once: the season's name, and its row's place without cards.
+      expect(textOf(root, "episode-overlay-season")).toBe("Season 2");
+      expect(cards(root)).toHaveLength(0);
+      expect(marks(root, "episode-overlay-loading")).toHaveLength(1);
+      expect(seasonRequest).not.toHaveBeenCalled();
+
+      await rest();
+      await settle(() => cards(root).length > 0);
+      expect(seasonRequest).toHaveBeenCalledTimes(1);
+      expect(seasonRequest).toHaveBeenCalledWith({
+        mediaType: "tv",
+        mediaId: "show-1",
+        season: 2,
+        includeWatchHistory: true,
+      });
+      expect(cards(root)).toHaveLength(6);
+      // Not the season that is playing: no card is, and none has the focus
+      // or asks for it. DOWN goes to the first episode not yet finished.
+      expect(
+        cards(root).filter(
+          (node) => marks(node, "episode-card-playing").length > 0,
+        ),
+      ).toEqual([]);
+      expect(focused(root)).toEqual([]);
+      expect(asking(root)).toEqual([]);
+      expect(sendsFocusTo(root)).toEqual(["season-tab-2", "episode-card-3"]);
+
+      focus(root, 3);
+      expect(textOf(root, "episode-overlay-heading")).toBe("E3 · Part 3");
+      expect(textOf(root, "episode-overlay-action")).toBe("Play");
+    });
+
+    it("asks only for the season the focus stops on", async () => {
+      seasonRequest.mockResolvedValue(answer(otherSeason(4)));
+      const { root } = open(SHOW);
+      focusSeason(root, 2);
+      focusSeason(root, 3);
+      await rest();
+      await settle(() => cards(root).length > 0);
+      expect(seasonRequest).toHaveBeenCalledTimes(1);
+      expect(seasonRequest.mock.calls[0][0]).toMatchObject({ season: 3 });
+      expect(textOf(root, "episode-overlay-season")).toBe("Season 3");
+    });
+
+    it("shows a season it already holds at once", () => {
+      queryClient.setQueryData(
+        queryKeys.tvSeason("show-1", 2),
+        answer(otherSeason(5)),
+      );
+      const { root } = open(SHOW);
+      focusSeason(root, 2);
+      expect(cards(root)).toHaveLength(5);
+      // And comes back to the season that is playing as it was.
+      focusSeason(root, 1);
+      expect(cards(root)).toHaveLength(8);
+      expect(
+        cards(root)
+          .filter((node) => marks(node, "episode-card-playing").length > 0)
+          .map((node) => node.props.testID),
+      ).toEqual(["episode-card-3"]);
+    });
+
+    it("hands the player the season with an episode chosen from it", async () => {
+      const second = otherSeason(6);
+      seasonRequest.mockResolvedValue(answer(second));
+      const { root, calls } = open(SHOW);
+      focusSeason(root, 2);
+      await rest();
+      await settle(() => cards(root).length > 0);
+      // Episode 3 of another season is not the episode 3 that is playing.
+      act(() => card(root, 3).props.onPress());
+      expect(calls.onSelect).toHaveBeenLastCalledWith(second[2], {
+        seasonNumber: 2,
+        episodes: second,
+      });
+      focus(root, 3);
+      expect(calls.onFocusEpisode).toHaveBeenLastCalledWith(second[2], 2);
+    });
+
+    it("says so when a season cannot be loaded, or has nothing to play", async () => {
+      seasonRequest.mockRejectedValueOnce(
+        Object.assign(new Error("Not found"), { status: 404 }),
+      );
+      const { root } = open(SHOW);
+      focusSeason(root, 2);
+      await rest();
+      await settle(
+        () => textOf(root, "episode-overlay-unavailable") !== undefined,
+      );
+      expect(textOf(root, "episode-overlay-unavailable")).toBe(
+        "Season 2 could not be loaded",
+      );
+      expect(cards(root)).toHaveLength(0);
+
+      seasonRequest.mockResolvedValueOnce(answer([]));
+      focusSeason(root, 0);
+      await rest();
+      await settle(
+        () =>
+          textOf(root, "episode-overlay-unavailable") ===
+          "Specials has nothing to play",
+      );
+      expect(seasonRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it("opens on the season the focus was last in while its episodes are held", () => {
+      const lastFocused = { seasonNumber: 2, episodeNumber: 4 };
+      // Not held: the season that is playing, on the episode that is.
+      const fresh = open({ ...SHOW, lastFocused }).root;
+      expect(textOf(fresh, "episode-overlay-season")).toBe("Season 1");
+      expect(asking(fresh)).toEqual(["episode-card-3"]);
+
+      queryClient.setQueryData(
+        queryKeys.tvSeason("show-1", 2),
+        answer(otherSeason(6)),
+      );
+      const { root } = open({ ...SHOW, lastFocused });
+      expect(textOf(root, "episode-overlay-season")).toBe("Season 2");
+      expect(asking(root)).toEqual(["episode-card-4"]);
+      expect(textOf(root, "episode-overlay-heading")).toBe("E4 · Part 4");
+      expect(seasonRequest).not.toHaveBeenCalled();
+    });
   });
 });

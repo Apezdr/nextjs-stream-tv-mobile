@@ -1,7 +1,7 @@
 // src/components/Video/EpisodeOverlay/EpisodeOverlay.tsx
 //
 // The TV player's episode overlay: a band along the bottom of the picture
-// with the season's episodes as a row of cards, opened from the Episodes
+// with a season's episodes as a row of cards, opened from the Episodes
 // button under the seek bar. The controls make way for it; the title stays
 // at the top, and the picture stays clear between the two.
 //
@@ -10,36 +10,35 @@
 // - It opens with the focus on the episode that is playing, or on the card
 //   the focus was last on while that same episode plays.
 // - LEFT and RIGHT move along the row, and the row moves under the focus
-//   (episodeRowOffset). The line above the row is about the card in focus.
+//   (EpisodeRow). The line above the row is about the card in focus.
 // - OK plays the episode in focus; on the one that is playing it only
 //   closes the overlay. BACK closes it and the controls return.
+// - A show with more than one season: UP from the cards goes to the
+//   seasons, which take the line above the row (SeasonStrip). A season's
+//   episodes show when its tab takes the focus; DOWN, or OK, goes into
+//   them. The line says so while the focus is on a card: an up chevron
+//   before the season's name.
 //
 // Like the settings panel it is a window of its own, and all of that is
 // the platform's own focus search: nothing here listens for key presses.
 // The entry card asks for the focus as it is created. Nothing else in the
 // new window has it, so that is the only focus event (see the note at the
-// top of PlayerSettingsPanel on why that matters on Android).
+// top of PlayerSettingsPanel on why that matters on Android). A row that
+// replaces another, for another season, is drawn while the focus is on a
+// tab, and none of its cards asks for it.
 //
-// Which card shows the focus is kept here, from the cards' focus events,
-// and not read from each card: a card told late that it lost the focus
-// cannot then draw the row with no focus, or with two.
-//
-// The row is not a scroll view. A scroll view moves by itself to show the
-// card that takes the focus, and on Android, when the next card is not yet
-// near, it scrolls in place of moving the focus. Moved from here as well,
-// the row was pulled two ways: with the remote's key held it dropped
-// presses and could stop short of the last card. So the row is one wide
-// view, moved under the focus by this component alone, and the platform's
-// focus search still finds the card beside the one in focus wherever the
-// row stands.
+// The player holds the episodes of the season that is playing. Another
+// season's are asked for once the focus has rested on its tab
+// (useSeasonEpisodes), and choosing one of them hands the player that
+// season's list with the episode.
 //
 // The gradient the band is read against is not drawn here. It is the
 // player's, under the captions (PlayerScrim, mode `episodes`).
 import { Ionicons } from "@expo/vector-icons";
-import { memo, useCallback, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
-  Easing,
   Modal,
   StyleSheet,
   Text,
@@ -50,34 +49,50 @@ import {
 
 import { PANEL_COLORS } from "../PlayerPanel/PanelRow";
 
-import EpisodeCard from "./EpisodeCard";
+import EpisodeRow, {
+  EPISODE_ROW_HEIGHT,
+  EPISODE_ROW_MOVE_MS,
+  EpisodeRowHandle,
+} from "./EpisodeRow";
+import SeasonStrip from "./SeasonStrip";
 
+import {
+  heldSeasonEpisodes,
+  useSeasonEpisodes,
+} from "@/src/data/hooks/queries/useSeasonEpisodes";
 import type { TVDeviceEpisode } from "@/src/data/types/content.types";
 import {
   EPISODE_BAND_BOTTOM,
   EPISODE_BAND_TOP,
   EPISODE_CARD_GAP,
   EPISODE_CARD_HEIGHT,
+  EPISODE_CARD_WIDTH,
   EPISODE_META_GAP,
   EPISODE_META_HEIGHT,
   EPISODE_OVERLAY_HEIGHT,
   EPISODE_ROW_PADDING,
-  EPISODE_TITLE_GAP,
-  EPISODE_TITLE_HEIGHT,
+  EpisodeSeasonChoice,
+  SEASON_LOAD_WAIT_MS,
   episodeActionLabel,
   episodeEntryIndex,
   episodeHeading,
-  episodePictureLoaded,
-  episodeRowEntryOffset,
-  episodeRowOffset,
-  episodeRowWidth,
   formatEpisodeLength,
   isHdrEpisode,
+  overlaySeasons,
   seasonLabel,
+  seasonUnavailableLine,
 } from "@/src/utils/episodeOverlay";
 
-/** How long the row takes to move under the focus. */
-export const EPISODE_ROW_MOVE_MS = 220;
+export { EPISODE_ROW_MOVE_MS };
+
+/** How long the line above the row takes to change what it holds. */
+export const SEASON_LINE_FADE_MS = 120;
+
+/** The card the focus was on, and the season it belongs to. */
+export interface EpisodeFocus {
+  seasonNumber: number | null;
+  episodeNumber: number;
+}
 
 export interface EpisodeOverlayProps {
   open: boolean;
@@ -87,100 +102,198 @@ export interface EpisodeOverlayProps {
   playingEpisodeNumber: number;
   /** The player's position in it, 0 to 100. Null while not known. */
   playingPercent?: number | null;
-  /** The season the episodes belong to. */
+  /** The season that is playing. */
   seasonNumber?: number | null;
+  /** The show, for asking for a season that is not the one playing. */
+  showId?: string | null;
+  /**
+   * The show's seasons with something to play. With two or more, and the
+   * show named, the overlay offers them.
+   */
+  seasons?: readonly number[] | null;
   /** The card the focus was on when the overlay last closed. */
-  lastFocusedEpisodeNumber?: number | null;
-  /** OK on a card. The player decides what choosing it does. */
-  onSelect: (episode: TVDeviceEpisode) => void;
+  lastFocused?: EpisodeFocus | null;
+  /**
+   * OK on a card. The player decides what choosing it does. An episode of
+   * a season that is not the one playing comes with that season.
+   */
+  onSelect: (episode: TVDeviceEpisode, choice?: EpisodeSeasonChoice) => void;
   onClose: () => void;
-  /** The focus moved to a card. */
-  onFocusEpisode?: (episode: TVDeviceEpisode) => void;
+  /** The focus moved to a card of the season given. */
+  onFocusEpisode?: (
+    episode: TVDeviceEpisode,
+    seasonNumber: number | null,
+  ) => void;
   /** The viewer did something in the overlay. */
   onActivity?: () => void;
 }
+
+/** Cards without a picture or a name, in the row's place while it loads. */
+const LOADING_CARDS = [0, 1, 2, 3, 4];
 
 const OpenOverlay = ({
   episodes,
   playingEpisodeNumber,
   playingPercent = null,
   seasonNumber = null,
-  lastFocusedEpisodeNumber = null,
+  showId = null,
+  seasons = null,
+  lastFocused = null,
   onSelect,
   onClose,
   onFocusEpisode,
   onActivity,
 }: EpisodeOverlayProps) => {
   const { width: viewport } = useWindowDimensions();
-  const count = episodes.length;
+  const queryClient = useQueryClient();
 
-  // The card the overlay opens on, and where the row stands for it. Both
-  // are settled once: what plays can change while the overlay is open.
-  const [entryIndex] = useState(() =>
-    episodeEntryIndex(episodes, playingEpisodeNumber, lastFocusedEpisodeNumber),
+  const tabs = useMemo(
+    () => (showId ? overlaySeasons(seasons, seasonNumber) : []),
+    [showId, seasons, seasonNumber],
   );
-  const [entryOffset] = useState(() =>
-    episodeRowEntryOffset(entryIndex, count, viewport),
-  );
+  const hasSeasons = seasonNumber != null && tabs.length > 1;
 
-  const [focusIndex, setFocusIndex] = useState(entryIndex);
-  // Until a card has the focus, the entry card asks for it as it is drawn.
+  // The season the overlay opens on: the one the focus was last in, while
+  // its episodes are still held, otherwise the one that is playing. Settled
+  // once, like the card.
+  const [entrySeason] = useState(() => {
+    const remembered = lastFocused?.seasonNumber;
+    if (
+      hasSeasons &&
+      remembered != null &&
+      remembered !== seasonNumber &&
+      tabs.includes(remembered) &&
+      (heldSeasonEpisodes(queryClient, showId, remembered)?.length ?? 0) > 0
+    ) {
+      return remembered;
+    }
+    return seasonNumber;
+  });
+
+  // The season whose episodes the row shows: the one whose tab last took
+  // the focus. Its episodes are asked for once the focus has rested there.
+  const [shownSeason, setShownSeason] = useState(entrySeason);
+  const [restedSeason, setRestedSeason] = useState(entrySeason);
+  useEffect(() => {
+    if (shownSeason === restedSeason) return;
+    const timer = setTimeout(
+      () => setRestedSeason(shownSeason),
+      SEASON_LOAD_WAIT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [shownSeason, restedSeason]);
+
+  const showsPlayingSeason = shownSeason === seasonNumber;
+  const other = useSeasonEpisodes(
+    showId,
+    showsPlayingSeason ? null : shownSeason,
+    shownSeason === restedSeason,
+  );
+  const shown = showsPlayingSeason ? episodes : other.episodes;
+  const count = shown?.length ?? 0;
+
+  // Where a season's row opens.
+  const entryIndexOf = (list: TVDeviceEpisode[]) =>
+    episodeEntryIndex(
+      list,
+      showsPlayingSeason ? playingEpisodeNumber : null,
+      lastFocused && lastFocused.seasonNumber === shownSeason
+        ? lastFocused.episodeNumber
+        : null,
+    );
+
+  // The card in focus, and the season it is in: the line above the row is
+  // about it. Before any card of the season showing has had the focus, it
+  // is the one its row opens on.
+  const [focus, setFocus] = useState<{
+    season: number | null;
+    index: number;
+  } | null>(null);
+  const focusIndex =
+    focus && focus.season === shownSeason
+      ? focus.index
+      : shown
+        ? entryIndexOf(shown)
+        : 0;
+
+  // Until something has the focus, the entry card asks for it as it is
+  // drawn.
   const [focusPending, setFocusPending] = useState(true);
+  // The focus is on a season's tab: the line holds the seasons.
+  const [onSeasons, setOnSeasons] = useState(false);
+  const seasonsShown = useRef(new Animated.Value(0)).current;
+  const lineHoldsSeasons = useRef(false);
+  useEffect(() => {
+    if (lineHoldsSeasons.current === onSeasons) return;
+    lineHoldsSeasons.current = onSeasons;
+    Animated.timing(seasonsShown, {
+      toValue: onSeasons ? 1 : 0,
+      duration: SEASON_LINE_FADE_MS,
+      useNativeDriver: true,
+    }).start();
+  }, [onSeasons, seasonsShown]);
+  const aboutOpacity = useMemo(
+    () => seasonsShown.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
+    [seasonsShown],
+  );
 
-  // Where the row was last sent, not where it has got to: the next move is
-  // worked out from where it is going.
-  const rowOffset = useRef(entryOffset);
-  const rowShift = useRef(new Animated.Value(-entryOffset)).current;
-
-  const episodesRef = useRef(episodes);
-  episodesRef.current = episodes;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const shownSeasonRef = useRef(shownSeason);
+  shownSeasonRef.current = shownSeason;
 
   const handleCardFocus = useCallback(
     (index: number) => {
       setFocusPending(false);
-      setFocusIndex(index);
+      setOnSeasons(false);
+      setFocus({ season: shownSeasonRef.current, index });
       onActivity?.();
-      const episode = episodesRef.current[index];
-      if (episode) onFocusEpisode?.(episode);
-
-      const next = episodeRowOffset({
-        index,
-        offset: rowOffset.current,
-        count: episodesRef.current.length,
-        viewport,
-      });
-      if (next !== rowOffset.current) {
-        rowOffset.current = next;
-        Animated.timing(rowShift, {
-          toValue: -next,
-          duration: EPISODE_ROW_MOVE_MS,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }).start();
-      }
+      const episode = shownRef.current?.[index];
+      if (episode) onFocusEpisode?.(episode, shownSeasonRef.current);
     },
-    [viewport, rowShift, onActivity, onFocusEpisode],
+    [onActivity, onFocusEpisode],
   );
 
   const handleCardPress = useCallback(
     (index: number) => {
       onActivity?.();
-      const episode = episodesRef.current[index];
-      if (episode) onSelect(episode);
+      const list = shownRef.current;
+      const episode = list?.[index];
+      if (!list || !episode) return;
+      const season = shownSeasonRef.current;
+      if (season == null || season === seasonNumber) onSelect(episode);
+      else onSelect(episode, { seasonNumber: season, episodes: list });
     },
-    [onActivity, onSelect],
+    [onActivity, onSelect, seasonNumber],
   );
 
-  const inFocus = episodes[Math.min(focusIndex, count - 1)];
-  if (!inFocus) return null;
+  const handleSeasonFocus = useCallback(
+    (season: number) => {
+      setFocusPending(false);
+      setOnSeasons(true);
+      setShownSeason(season);
+      onActivity?.();
+    },
+    [onActivity],
+  );
 
-  const season = seasonLabel(seasonNumber);
-  const length = formatEpisodeLength(inFocus.duration);
-  const action = episodeActionLabel({
-    playing: inFocus.episodeNumber === playingEpisodeNumber,
-    watchHistory: inFocus.watchHistory,
-    durationMs: inFocus.duration,
-  });
+  const row = useRef<EpisodeRowHandle>(null);
+  const enterRow = useCallback(() => {
+    onActivity?.();
+    row.current?.enter();
+  }, [onActivity]);
+
+  const inFocus = shown?.[Math.min(focusIndex, count - 1)];
+  const season = seasonLabel(shownSeason);
+  const length = inFocus ? formatEpisodeLength(inFocus.duration) : null;
+  const action = inFocus
+    ? episodeActionLabel({
+        playing:
+          showsPlayingSeason && inFocus.episodeNumber === playingEpisodeNumber,
+        watchHistory: inFocus.watchHistory,
+        durationMs: inFocus.duration,
+      })
+    : null;
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
@@ -192,37 +305,78 @@ const OpenOverlay = ({
         style={styles.window}
       >
         <View style={styles.band} testID="episode-overlay">
-          {/* About the card in focus, and what the remote does here. */}
           <View style={styles.meta}>
-            {season ? (
-              <>
-                <Text style={styles.season} numberOfLines={1}>
-                  {season}
-                </Text>
-                <View style={styles.divider} />
-              </>
-            ) : null}
-            <Text
-              style={styles.heading}
-              numberOfLines={1}
-              testID="episode-overlay-heading"
-            >
-              {episodeHeading(inFocus)}
-            </Text>
-            {length ? <Text style={styles.length}>{length}</Text> : null}
-            {isHdrEpisode(inFocus.hdr) ? (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>HDR</Text>
-              </View>
-            ) : null}
-            <View style={styles.spacer} />
-            <View style={styles.hint}>
-              <View style={styles.okKey}>
-                <Text style={styles.okKeyText}>OK</Text>
-              </View>
-              <Text style={styles.hintText} testID="episode-overlay-action">
-                {action}
-              </Text>
+            <View style={styles.line}>
+              {/* About the card in focus, and what the remote does here. */}
+              <Animated.View
+                style={[styles.about, { opacity: aboutOpacity }]}
+                testID="episode-overlay-about"
+              >
+                {season ? (
+                  <>
+                    {hasSeasons ? (
+                      <Ionicons
+                        name="chevron-up"
+                        size={15}
+                        color={PANEL_COLORS.textSecondary}
+                        style={styles.seasonsMark}
+                        testID="episode-overlay-seasons-mark"
+                      />
+                    ) : null}
+                    <Text
+                      style={styles.season}
+                      numberOfLines={1}
+                      testID="episode-overlay-season"
+                    >
+                      {season}
+                    </Text>
+                    <View style={styles.divider} />
+                  </>
+                ) : null}
+                {inFocus ? (
+                  <>
+                    <Text
+                      style={styles.heading}
+                      numberOfLines={1}
+                      testID="episode-overlay-heading"
+                    >
+                      {episodeHeading(inFocus)}
+                    </Text>
+                    {length ? (
+                      <Text style={styles.length}>{length}</Text>
+                    ) : null}
+                    {isHdrEpisode(inFocus.hdr) ? (
+                      <View style={styles.badge}>
+                        <Text style={styles.badgeText}>HDR</Text>
+                      </View>
+                    ) : null}
+                    <View style={styles.spacer} />
+                    <View style={styles.hint}>
+                      <View style={styles.okKey}>
+                        <Text style={styles.okKeyText}>OK</Text>
+                      </View>
+                      <Text
+                        style={styles.hintText}
+                        testID="episode-overlay-action"
+                      >
+                        {action}
+                      </Text>
+                    </View>
+                  </>
+                ) : null}
+              </Animated.View>
+
+              {hasSeasons && shownSeason != null ? (
+                <SeasonStrip
+                  seasons={tabs}
+                  shownSeason={shownSeason}
+                  playingSeason={seasonNumber}
+                  shown={seasonsShown}
+                  visible={onSeasons}
+                  onFocusSeason={handleSeasonFocus}
+                  onEnter={enterRow}
+                />
+              ) : null}
             </View>
             <View style={styles.hint}>
               <Ionicons
@@ -234,36 +388,44 @@ const OpenOverlay = ({
             </View>
           </View>
 
-          <View style={styles.row}>
-            <Animated.View
-              style={[
-                styles.cards,
-                {
-                  width: episodeRowWidth(count),
-                  transform: [{ translateX: rowShift }],
-                },
-              ]}
-              testID="episode-overlay-row"
-            >
-              {episodes.map((episode, index) => {
-                const playing = episode.episodeNumber === playingEpisodeNumber;
-                return (
-                  <EpisodeCard
-                    key={`episode-${episode.episodeNumber}-${index}`}
-                    episode={episode}
-                    index={index}
-                    focused={index === focusIndex}
-                    playing={playing}
-                    playingPercent={playing ? playingPercent : null}
-                    takeFocus={focusPending && index === entryIndex}
-                    pictureLoaded={episodePictureLoaded(index, focusIndex)}
-                    onFocus={handleCardFocus}
-                    onPress={handleCardPress}
-                  />
-                );
-              })}
-            </Animated.View>
-          </View>
+          {shown && count > 0 ? (
+            <EpisodeRow
+              // A season that replaces another starts from its own card.
+              key={`season-${shownSeason}`}
+              ref={row}
+              episodes={shown}
+              entryIndex={focusIndex}
+              playingEpisodeNumber={
+                showsPlayingSeason ? playingEpisodeNumber : null
+              }
+              playingPercent={showsPlayingSeason ? playingPercent : null}
+              takeFocus={focusPending}
+              focusOnCards={!onSeasons}
+              viewport={viewport}
+              onFocusCard={handleCardFocus}
+              onPressCard={handleCardPress}
+            />
+          ) : (
+            <View style={styles.rowPlace} testID="episode-overlay-no-row">
+              {shownSeason != null && (other.failed || shown) ? (
+                <Text
+                  style={styles.unavailable}
+                  testID="episode-overlay-unavailable"
+                >
+                  {seasonUnavailableLine(
+                    shownSeason,
+                    other.failed ? "failed" : "empty",
+                  )}
+                </Text>
+              ) : (
+                <View style={styles.loading} testID="episode-overlay-loading">
+                  {LOADING_CARDS.map((card) => (
+                    <View key={card} style={styles.loadingCard} />
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
         </View>
       </TVFocusGuideView>
     </Modal>
@@ -281,6 +443,7 @@ const EpisodeOverlay = memo((props: EpisodeOverlayProps) => {
 EpisodeOverlay.displayName = "EpisodeOverlay";
 
 const DIVIDER_COLOR = "rgba(255, 255, 255, 0.45)";
+const LOADING_CARD_COLOR = "rgba(28, 30, 34, 0.7)";
 
 const TEXT_SHADOW = {
   textShadowColor: "rgba(0, 0, 0, 0.8)",
@@ -289,6 +452,11 @@ const TEXT_SHADOW = {
 } as const;
 
 const styles = StyleSheet.create({
+  about: {
+    alignItems: "center",
+    flex: 1,
+    flexDirection: "row",
+  },
   badge: {
     borderColor: PANEL_COLORS.badgeBorder,
     borderRadius: 4,
@@ -307,11 +475,6 @@ const styles = StyleSheet.create({
     height: EPISODE_OVERLAY_HEIGHT,
     paddingBottom: EPISODE_BAND_BOTTOM,
     paddingTop: EPISODE_BAND_TOP,
-  },
-  cards: {
-    flexDirection: "row",
-    gap: EPISODE_CARD_GAP,
-    paddingHorizontal: EPISODE_ROW_PADDING,
   },
   divider: {
     backgroundColor: DIVIDER_COLOR,
@@ -343,6 +506,22 @@ const styles = StyleSheet.create({
     marginLeft: 12,
     ...TEXT_SHADOW,
   },
+  // The line above the row, less the Back hint: what is about the card in
+  // focus, with the seasons over it.
+  line: {
+    flex: 1,
+    height: EPISODE_META_HEIGHT,
+  },
+  loading: {
+    flexDirection: "row",
+    gap: EPISODE_CARD_GAP,
+  },
+  loadingCard: {
+    backgroundColor: LOADING_CARD_COLOR,
+    borderRadius: 8,
+    height: EPISODE_CARD_HEIGHT,
+    width: EPISODE_CARD_WIDTH,
+  },
   meta: {
     alignItems: "center",
     flexDirection: "row",
@@ -362,9 +541,10 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "700",
   },
-  row: {
-    height: EPISODE_CARD_HEIGHT + EPISODE_TITLE_GAP + EPISODE_TITLE_HEIGHT,
+  rowPlace: {
+    height: EPISODE_ROW_HEIGHT,
     overflow: "hidden",
+    paddingHorizontal: EPISODE_ROW_PADDING,
   },
   season: {
     color: PANEL_COLORS.textSecondary,
@@ -372,8 +552,17 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     ...TEXT_SHADOW,
   },
+  seasonsMark: {
+    marginRight: 4,
+  },
   spacer: {
     flex: 1,
+  },
+  unavailable: {
+    color: PANEL_COLORS.textSecondary,
+    fontSize: 16,
+    lineHeight: EPISODE_CARD_HEIGHT,
+    ...TEXT_SHADOW,
   },
   window: {
     flex: 1,

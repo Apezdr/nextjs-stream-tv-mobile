@@ -7,7 +7,7 @@
 // The card in focus is ringed in white and nothing changes size: the row
 // keeps still while the focus moves along it.
 import { Ionicons } from "@expo/vector-icons";
-import { memo } from "react";
+import { memo, useCallback } from "react";
 import { PixelRatio, Pressable, StyleSheet, Text, View } from "react-native";
 
 import { PANEL_COLORS } from "../PlayerPanel/PanelRow";
@@ -64,6 +64,8 @@ export interface EpisodeCardProps {
   pictureLoaded: boolean;
   onFocus: (index: number) => void;
   onPress: (index: number) => void;
+  /** The card's view, for the row to send the focus to. */
+  onNode?: (index: number, node: View | null) => void;
 }
 
 const EpisodeCard = memo(
@@ -77,7 +79,12 @@ const EpisodeCard = memo(
     pictureLoaded,
     onFocus,
     onPress,
+    onNode,
   }: EpisodeCardProps) => {
+    const ref = useCallback(
+      (node: View | null) => onNode?.(index, node),
+      [onNode, index],
+    );
     const name = episodeCardName(episode);
     const finished =
       !playing && isWatchCompleted(episode.watchHistory, episode.duration);
@@ -90,6 +97,7 @@ const EpisodeCard = memo(
 
     return (
       <Pressable
+        ref={ref}
         style={styles.card}
         onFocus={() => onFocus(index)}
         onPress={() => onPress(index)}

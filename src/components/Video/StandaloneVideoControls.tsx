@@ -18,7 +18,7 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 
-import EpisodeOverlay from "./EpisodeOverlay/EpisodeOverlay";
+import EpisodeOverlay, { EpisodeFocus } from "./EpisodeOverlay/EpisodeOverlay";
 import { AudioTabProps } from "./PlayerPanel/AudioTab";
 import { CaptionsTabProps } from "./PlayerPanel/CaptionsTab";
 import { InfoTabProps } from "./PlayerPanel/InfoTab";
@@ -73,7 +73,9 @@ import { CastRequest, castGroups } from "@/src/utils/cast";
 import { hasCredits } from "@/src/utils/credits";
 import {
   EPISODE_OVERLAY_HEIGHT,
+  EpisodeSeasonChoice,
   nowPlayingLine,
+  overlaySeasons,
 } from "@/src/utils/episodeOverlay";
 import {
   TitleRecord,
@@ -154,7 +156,15 @@ interface StandaloneVideoControlsProps {
   episodes?: TVDeviceEpisode[];
   seasonNumber?: number;
   currentEpisodeNumber?: number;
-  onEpisodeSelect?: (episode: TVDeviceEpisode) => void;
+  // The show and its seasons with something to play: with two or more the
+  // overlay offers them, and an episode chosen from another season comes
+  // with that season and its episodes.
+  showId?: string | null;
+  seasons?: readonly number[] | null;
+  onEpisodeSelect?: (
+    episode: TVDeviceEpisode,
+    choice?: EpisodeSeasonChoice,
+  ) => void;
   // Enhanced episode switching props
   isEpisodeSwitching?: boolean;
   episodeSwitchError?: string | null;
@@ -198,6 +208,8 @@ const StandaloneVideoControls = memo(
     episodes,
     seasonNumber,
     currentEpisodeNumber,
+    showId = null,
+    seasons = null,
     onEpisodeSelect,
     isEpisodeSwitching = false,
     episodeSwitchError = null,
@@ -521,6 +533,14 @@ const StandaloneVideoControls = memo(
       videoInfo?.type === "tv" && !!episodes && episodes.length > 0;
     const hasEpisodes = duration > 0 && hasSeason;
     const episodesShown = episodesOpen && hasSeason;
+    // The overlay offers the show's other seasons (as it works that out).
+    const hasSeasonChoice = useMemo(
+      () =>
+        !!showId &&
+        seasonNumber != null &&
+        overlaySeasons(seasons, seasonNumber).length > 1,
+      [showId, seasons, seasonNumber],
+    );
 
     // The controls show while the remote is in use or the video is paused,
     // and make way for the settings panel and the episode overlay.
@@ -918,41 +938,47 @@ const StandaloneVideoControls = memo(
       onInfoPress?.();
     }, [onInfoPress, resetActivityTimer]);
 
-    // The episode overlay is entered on the card the focus was last on, for
-    // as long as the same episode plays; after that, on the one playing.
+    // The episode overlay is entered on the card the focus was last on, in
+    // the season it was in, for as long as the same episode plays; after
+    // that, on the one playing.
     const playingEpisodeNumber = currentEpisodeNumber || 1;
+    const playingKey = `${seasonNumber ?? ""}:${playingEpisodeNumber}`;
     const lastEpisodeFocus = useRef<{
-      playing: number;
-      focused: number;
+      playing: string;
+      focus: EpisodeFocus;
     } | null>(null);
     const handleEpisodeFocus = useCallback(
-      (episode: TVDeviceEpisode) => {
+      (episode: TVDeviceEpisode, focusSeason: number | null) => {
         lastEpisodeFocus.current = {
-          playing: playingEpisodeNumber,
-          focused: episode.episodeNumber,
+          playing: playingKey,
+          focus: {
+            seasonNumber: focusSeason,
+            episodeNumber: episode.episodeNumber,
+          },
         };
       },
-      [playingEpisodeNumber],
+      [playingKey],
     );
-    const lastFocusedEpisodeNumber =
-      lastEpisodeFocus.current?.playing === playingEpisodeNumber
-        ? lastEpisodeFocus.current.focused
+    const lastEpisodeFocused =
+      lastEpisodeFocus.current?.playing === playingKey
+        ? lastEpisodeFocus.current.focus
         : null;
 
     // OK on a card of the overlay. The episode that is playing is only
     // returned to. Another is switched to, one switch at a time: the overlay
     // closes and the focus goes back to the SeekBar, where SELECT pauses,
     // deferred past the overlay's dismissal, so the focus the platform
-    // restores to this window does not undo it.
+    // restores to this window does not undo it. A card of another season
+    // comes with that season (`choice`), and is never the one playing.
     const handleEpisodeChoice = useCallback(
-      (episode: TVDeviceEpisode) => {
-        if (episode.episodeNumber === playingEpisodeNumber) {
+      (episode: TVDeviceEpisode, choice?: EpisodeSeasonChoice) => {
+        if (!choice && episode.episodeNumber === playingEpisodeNumber) {
           closeEpisodes();
           return;
         }
         if (isEpisodeSwitching || !onEpisodeSelect) return;
         closeEpisodes();
-        onEpisodeSelect(episode);
+        onEpisodeSelect(episode, choice);
         requestAnimationFrame(() => {
           seekBarRef.current?.focus();
         });
@@ -1333,7 +1359,13 @@ const StandaloneVideoControls = memo(
                     <View style={styles.titleDivider} />
                     <Text style={styles.episodeTitle} numberOfLines={1}>
                       {episodesShown
-                        ? nowPlayingLine(playingEpisodeNumber, infoSubheading)
+                        ? nowPlayingLine(
+                            playingEpisodeNumber,
+                            infoSubheading,
+                            // Named with its season where the row can be
+                            // showing another.
+                            hasSeasonChoice ? seasonNumber : null,
+                          )
                         : infoSubheading}
                     </Text>
                   </>
@@ -1541,7 +1573,9 @@ const StandaloneVideoControls = memo(
           playingEpisodeNumber={playingEpisodeNumber}
           playingPercent={playingPercent}
           seasonNumber={seasonNumber}
-          lastFocusedEpisodeNumber={lastFocusedEpisodeNumber}
+          showId={showId}
+          seasons={seasons}
+          lastFocused={lastEpisodeFocused}
           onSelect={handleEpisodeChoice}
           onClose={closeEpisodes}
           onFocusEpisode={handleEpisodeFocus}

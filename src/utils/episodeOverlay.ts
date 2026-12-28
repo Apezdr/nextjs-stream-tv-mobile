@@ -3,10 +3,12 @@
 // The TV player's episode overlay: a band of episode cards along the bottom
 // of the picture, opened from the Episodes button under the seek bar. These
 // are its rules that need no screen: its measures, how the row of cards
-// moves under the focus, and what is written about an episode.
+// moves under the focus, what is written about an episode, and the seasons
+// of a show that has more than one.
 
 import type {
   TVDeviceEpisode,
+  TVDeviceMediaResponse,
   WatchHistory,
 } from "@/src/data/types/content.types";
 import {
@@ -128,12 +130,17 @@ export function episodePictureLoaded(index: number, focusIndex: number) {
 }
 
 /**
- * The card the overlay opens on: the one the focus was last on, while the
- * same episode is still playing, otherwise the episode that is playing.
+ * The card a season's row opens on. The card the focus was last on comes
+ * first, while the same episode is still playing. After that, the season
+ * that is playing opens on the episode that is playing, and any other on
+ * the first episode the viewer has not finished: a season is taken up
+ * where it was left. `playingEpisodeNumber` is null for a season that is
+ * not the one playing.
  */
 export function episodeEntryIndex(
-  episodes: readonly Pick<TVDeviceEpisode, "episodeNumber">[],
-  playingEpisodeNumber: number,
+  episodes: readonly (Pick<TVDeviceEpisode, "episodeNumber"> &
+    Partial<Pick<TVDeviceEpisode, "watchHistory" | "duration">>)[],
+  playingEpisodeNumber: number | null,
   lastFocusedEpisodeNumber?: number | null,
 ): number {
   const find = (episodeNumber: number | null | undefined) =>
@@ -144,7 +151,13 @@ export function episodeEntryIndex(
         );
   const remembered = find(lastFocusedEpisodeNumber);
   if (remembered >= 0) return remembered;
-  return Math.max(0, find(playingEpisodeNumber));
+  if (playingEpisodeNumber != null) {
+    return Math.max(0, find(playingEpisodeNumber));
+  }
+  const unfinished = episodes.findIndex(
+    (episode) => !isWatchCompleted(episode.watchHistory, episode.duration),
+  );
+  return Math.max(0, unfinished);
 }
 
 /** An episode named only by its number: "Episode 4". */
@@ -174,13 +187,21 @@ export function episodeHeading(
 
 /**
  * The title row while the overlay is open: what is playing, above the row
- * of what could be. "Now playing · E1 · Welcome to Widow's Bay!"
+ * of what could be. "Now playing · E1 · Welcome to Widow's Bay!", and with
+ * the season for a show that has more than one, whose row may be showing
+ * another: "Now playing · S2 · E1 · …".
  */
 export function nowPlayingLine(
   episodeNumber: number,
   title: string | null | undefined,
+  seasonNumber?: number | null,
 ): string {
-  return `Now playing · ${episodeHeading({ episodeNumber, title: title ?? "" })}`;
+  const heading = episodeHeading({ episodeNumber, title: title ?? "" });
+  if (seasonNumber == null || !Number.isFinite(seasonNumber)) {
+    return `Now playing · ${heading}`;
+  }
+  const season = seasonNumber === 0 ? "Specials" : `S${seasonNumber}`;
+  return `Now playing · ${season} · ${heading}`;
 }
 
 /** "36 min", "1 h 12 min". Null for an episode whose length is not known. */
@@ -258,4 +279,131 @@ export function episodeActionLabel({
     return "Resume";
   }
   return "Play";
+}
+
+// The seasons of a show that has more than one.
+//
+// The line above the row is about whatever has the focus. On a card it is
+// about the episode; UP from the cards puts the focus on the season that is
+// showing, and the line then holds the seasons as tabs. A season shows when
+// its tab takes the focus, as a tab of the settings panel does, and DOWN
+// goes into its episodes.
+
+/** A season's tab, in dp: wide enough for "Season 10". */
+export const SEASON_TAB_WIDTH = 96;
+export const SEASON_TAB_GAP = 4;
+/** From one tab's left edge to the next. */
+export const SEASON_TAB_STEP = SEASON_TAB_WIDTH + SEASON_TAB_GAP;
+
+/**
+ * How long the focus rests on a season's tab before its episodes are asked
+ * for: a viewer passing along the tabs asks for the one they stop on, not
+ * for each on the way. A season already held shows at once.
+ */
+export const SEASON_LOAD_WAIT_MS = 250;
+
+/**
+ * The seasons to offer, in the server's order: the numbers of the seasons
+ * with something to play, each once. The season that is playing is always
+ * among them, at its place by number. Fewer than two means there is no
+ * selector to draw.
+ */
+export function overlaySeasons(
+  availableSeasons: readonly unknown[] | null | undefined,
+  playingSeason: number | null | undefined,
+): number[] {
+  const seasons: number[] = [];
+  for (const season of availableSeasons ?? []) {
+    if (
+      typeof season === "number" &&
+      Number.isInteger(season) &&
+      season >= 0 &&
+      !seasons.includes(season)
+    ) {
+      seasons.push(season);
+    }
+  }
+  if (
+    playingSeason != null &&
+    Number.isInteger(playingSeason) &&
+    !seasons.includes(playingSeason)
+  ) {
+    const after = seasons.findIndex((season) => season > playingSeason);
+    seasons.splice(after < 0 ? seasons.length : after, 0, playingSeason);
+  }
+  return seasons;
+}
+
+/** The width of a strip of `count` season tabs. */
+export function seasonStripWidth(count: number): number {
+  return (
+    Math.max(0, count) * SEASON_TAB_STEP - (count > 0 ? SEASON_TAB_GAP : 0)
+  );
+}
+
+/**
+ * How far the strip of tabs is moved once the focus is on the tab at
+ * `index`, given how far it was. As the row of cards: the tab in focus
+ * keeps a whole tab in view on each side, so the focus always moves to a
+ * tab that is already on screen.
+ */
+export function seasonStripOffset({
+  index,
+  offset,
+  count,
+  viewport,
+}: {
+  index: number;
+  offset: number;
+  count: number;
+  viewport: number;
+}): number {
+  const left = index * SEASON_TAB_STEP;
+  const right = left + SEASON_TAB_WIDTH;
+  let next = offset;
+  if (left - SEASON_TAB_STEP < offset) {
+    next = left - SEASON_TAB_STEP;
+  } else if (right + SEASON_TAB_STEP > offset + viewport) {
+    next = right + SEASON_TAB_STEP - viewport;
+  }
+  const max = Math.max(0, seasonStripWidth(count) - viewport);
+  return Math.min(max, Math.max(0, Math.round(next)));
+}
+
+/**
+ * The episodes in the server's answer for a season, or null when the answer
+ * is not a season's: without a list, or holding something that is not an
+ * episode.
+ */
+export function seasonEpisodesOf(answer: unknown): TVDeviceEpisode[] | null {
+  const episodes = (answer as Partial<TVDeviceMediaResponse> | null)?.episodes;
+  if (!Array.isArray(episodes)) return null;
+  const numbered = episodes.every(
+    (episode) =>
+      !!episode &&
+      typeof episode === "object" &&
+      typeof episode.episodeNumber === "number",
+  );
+  return numbered ? episodes : null;
+}
+
+/** What the row says in place of cards for a season it cannot show. */
+export function seasonUnavailableLine(
+  seasonNumber: number,
+  reason: "failed" | "empty",
+): string {
+  const season = seasonLabel(seasonNumber) ?? "This season";
+  return reason === "failed"
+    ? `${season} could not be loaded`
+    : `${season} has nothing to play`;
+}
+
+/**
+ * An episode chosen from a season that is not the one playing: the season,
+ * and its episodes as the overlay showed them, which become the player's
+ * list once the episode plays.
+ */
+export interface EpisodeSeasonChoice {
+  seasonNumber: number;
+  episodes: TVDeviceEpisode[];
 }

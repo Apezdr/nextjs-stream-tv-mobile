@@ -54,6 +54,7 @@ import {
   useQualityPreferencesStore,
 } from "@/src/stores/qualityPreferencesStore";
 import { getPlatformClass } from "@/src/utils/deviceInfo";
+import type { EpisodeSeasonChoice } from "@/src/utils/episodeOverlay";
 import { describeActiveQuality } from "@/src/utils/qualityTiers";
 import { applyResumePosition } from "@/src/utils/resumeGuard";
 import { isAdaptiveStreamURL } from "@/src/utils/streamType";
@@ -109,8 +110,11 @@ export default function WatchPage() {
     null,
   );
 
-  // The playing season's episodes, for the player's episode overlay
+  // The playing season's episodes, for the player's episode overlay, and
+  // the show's seasons with something to play, which it offers when there
+  // are two or more
   const [episodes, setEpisodes] = useState<TVDeviceEpisode[]>([]);
+  const [seasons, setSeasons] = useState<number[]>([]);
   const [hasLoadedEpisodesOnce, setHasLoadedEpisodesOnce] = useState(false);
   const [isPending, startTransition] = useTransition();
   const episodeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -122,6 +126,10 @@ export default function WatchPage() {
     ? parseInt(params.episode, 10)
     : undefined;
   const currentSeasonNumber = params.season ? parseInt(params.season, 10) : 1;
+  // The season the episode list is wanted for. An episode chosen from
+  // another season moves it before the route's params follow: the list is
+  // by then that season's already (see handleEpisodeSelect).
+  const episodesSeasonRef = useRef(currentSeasonNumber);
 
   // Hybrid data resolution - use episode switching data when available
   const effectiveVideoData = currentEpisodeData || videoData;
@@ -502,33 +510,42 @@ export default function WatchPage() {
           : "[WatchPage] Background refresh - updating episodes silently",
       );
 
-      console.log(
-        "[WatchPage] Fetching episode data for season",
-        currentSeasonNumber,
-      );
+      const season = currentSeasonNumber;
+      console.log("[WatchPage] Fetching episode data for season", season);
       const result = await contentService.getTVMediaDetails({
         mediaType: params.type,
         mediaId: params.id,
-        season: currentSeasonNumber,
+        season,
         includeWatchHistory: true,
       });
+
+      // An answer for a season the player has since left is not its list.
+      if (episodesSeasonRef.current !== season) {
+        console.log("[WatchPage] Dropping episode data for season", season);
+        return;
+      }
 
       if (result && result.episodes) {
         console.log("[WatchPage] Loaded", result.episodes.length, "episodes");
         setEpisodes(result.episodes);
         setHasLoadedEpisodesOnce(true);
       }
+      if (result && Array.isArray(result.availableSeasons)) {
+        setSeasons(result.availableSeasons);
+      }
     } catch (error) {
       console.error("[WatchPage] Error fetching episode data:", error);
     }
   }, [params.type, params.id, currentSeasonNumber]);
 
-  // Reset episode loading state when season changes
+  // Reset episode loading state when season changes. Not when an episode
+  // chosen from another season brought that season's list with it.
   useEffect(() => {
-    if (params.type === "tv") {
-      setHasLoadedEpisodesOnce(false);
-      setEpisodes([]);
-    }
+    if (params.type !== "tv") return;
+    if (episodesSeasonRef.current === currentSeasonNumber) return;
+    episodesSeasonRef.current = currentSeasonNumber;
+    setHasLoadedEpisodesOnce(false);
+    setEpisodes([]);
   }, [currentSeasonNumber, params.type]);
 
   // Lazily fetch episode data after the video starts playing
@@ -566,10 +583,21 @@ export default function WatchPage() {
     };
   }, [params.type, videoURL, player, fetchEpisodeData]);
 
-  // Enhanced episode selection with seamless switching
+  // Enhanced episode selection with seamless switching. An episode of
+  // another season comes with that season and its episodes (`choice`), as
+  // the episode overlay showed them: they become this page's list, so the
+  // overlay has the new season at once and nothing is asked for again.
   const handleEpisodeSelect = useCallback(
-    async (episode: TVDeviceEpisode) => {
+    async (episode: TVDeviceEpisode, choice?: EpisodeSeasonChoice) => {
       if (!params.id || !params.type || params.type !== "tv") return;
+
+      const targetSeason = choice?.seasonNumber ?? currentSeasonNumber;
+      const adoptSeason = () => {
+        if (!choice) return;
+        episodesSeasonRef.current = choice.seasonNumber;
+        setEpisodes(choice.episodes);
+        setHasLoadedEpisodesOnce(true);
+      };
 
       try {
         setIsEpisodeSwitching(true);
@@ -579,6 +607,8 @@ export default function WatchPage() {
         console.log(
           "[WatchPage] Seamlessly switching to episode",
           episode.episodeNumber,
+          "of season",
+          targetSeason,
         );
 
         // Phase 1: Send final playback update for current episode, and end
@@ -648,7 +678,7 @@ export default function WatchPage() {
         const newEpisodeData = await contentService.getMediaDetails({
           mediaType: params.type,
           mediaId: params.id,
-          season: currentSeasonNumber,
+          season: targetSeason,
           episode: episode.episodeNumber,
           includeWatchHistory: true,
         });
@@ -677,7 +707,7 @@ export default function WatchPage() {
               {
                 mediaType: params.type,
                 mediaId: params.id,
-                season: newEpisodeData.seasonNumber ?? currentSeasonNumber,
+                season: newEpisodeData.seasonNumber ?? targetSeason,
                 episode: newEpisodeData.episodeNumber ?? episode.episodeNumber,
               },
               DOLBY_VISION_VERDICT_WAIT_MS,
@@ -724,11 +754,12 @@ export default function WatchPage() {
         }
 
         // Phase 4: Update state and URL parameters
+        adoptSeason();
         setCurrentEpisodeData(newEpisodeData);
 
         // Update URL parameters without navigation using setParams
         router.setParams({
-          season: currentSeasonNumber.toString(),
+          season: targetSeason.toString(),
           episode: episode.episodeNumber.toString(),
         });
 
@@ -759,8 +790,9 @@ export default function WatchPage() {
         // Fallback: try updating params for critical failures
         if (error instanceof Error && error.message.includes("No video URL")) {
           console.log("[WatchPage] Falling back to param update");
+          adoptSeason();
           router.setParams({
-            season: currentSeasonNumber.toString(),
+            season: targetSeason.toString(),
             episode: episode.episodeNumber.toString(),
           });
         }
@@ -1131,6 +1163,8 @@ export default function WatchPage() {
           castRequest={directPlayInfoParams}
           episodes={params.type === "tv" ? episodes : undefined}
           seasonNumber={params.type === "tv" ? currentSeasonNumber : undefined}
+          showId={params.type === "tv" ? params.id : null}
+          seasons={params.type === "tv" ? seasons : null}
           currentEpisodeNumber={effectiveEpisodeNumber}
           onEpisodeSelect={handleEpisodeSelect}
           isEpisodeSwitching={isEpisodeSwitching}

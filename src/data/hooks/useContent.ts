@@ -7,6 +7,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { AppState, AppStateStatus } from "react-native";
 
 import { describeRequestError } from "@/src/data/api/describeRequestError";
+import { queryKeys } from "@/src/data/query/queryKeys";
 import {
   isAwaitingFirstData,
   shouldRetryQuery,
@@ -644,7 +645,7 @@ export function useTVMediaDetails(
 
   // Stage 2: Season-specific data — fires as soon as effectiveSeason is known
   const seasonQuery = useQuery({
-    queryKey: ["tvSeason", mediaId, effectiveSeason],
+    queryKey: queryKeys.tvSeason(mediaId, effectiveSeason),
     queryFn: () =>
       contentService.getTVMediaDetails({
         mediaType: mediaType!,

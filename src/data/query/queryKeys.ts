@@ -40,6 +40,13 @@ export const queryKeys = {
   episodePicker: (title: string, season: number) =>
     [...queryKeys.content(), "episodePicker", title, season] as const,
 
+  // One season of a show as the TV asks for it: its episodes, each with the
+  // viewer's watch history. The title page and the player's episode overlay
+  // read the same entry, so a season one has loaded is there for the other.
+  // (The key's shape is the title page's own, from before this file.)
+  tvSeason: (mediaId: string | null, season: number | undefined) =>
+    ["tvSeason", mediaId, season] as const,
+
   // Media details queries
   media: (mediaType: string, identifier: string) =>
     [...queryKeys.content(), "media", mediaType, identifier] as const,

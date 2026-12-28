@@ -18,8 +18,15 @@ import {
   episodeRowWidth,
   formatEpisodeLength,
   isHdrEpisode,
+  SEASON_TAB_STEP,
+  SEASON_TAB_WIDTH,
   nowPlayingLine,
+  overlaySeasons,
+  seasonEpisodesOf,
   seasonLabel,
+  seasonStripOffset,
+  seasonStripWidth,
+  seasonUnavailableLine,
 } from "../episodeOverlay";
 
 import type { WatchHistory } from "@/src/data/types/content.types";
@@ -158,6 +165,110 @@ describe("episodeEntryIndex", () => {
     expect(episodeEntryIndex(episodes, 1)).toBe(0);
     expect(episodeEntryIndex([], 1)).toBe(0);
   });
+
+  // A season that is not the one playing (no playing episode to open on).
+  it("opens another season on the first episode not finished", () => {
+    const done = history({ playbackTime: 2390, completed: true });
+    const season = [1, 2, 3, 4].map((episodeNumber) => ({
+      episodeNumber,
+      duration: 40 * 60_000,
+      watchHistory: episodeNumber <= 2 ? done : undefined,
+    }));
+    expect(episodeEntryIndex(season, null)).toBe(2);
+    // One left part-way counts as not finished.
+    season[1].watchHistory = history({
+      playbackTime: 600,
+      progressPercent: 25,
+    });
+    expect(episodeEntryIndex(season, null)).toBe(1);
+    // The card the focus was last on still comes first.
+    expect(episodeEntryIndex(season, null, 4)).toBe(3);
+  });
+
+  it("opens another season on its first episode when none or all are finished", () => {
+    const done = history({ playbackTime: 2390, completed: true });
+    const fresh = [1, 2, 3].map((episodeNumber) => ({ episodeNumber }));
+    expect(episodeEntryIndex(fresh, null)).toBe(0);
+    const finished = fresh.map((episode) => ({
+      ...episode,
+      duration: 40 * 60_000,
+      watchHistory: done,
+    }));
+    expect(episodeEntryIndex(finished, null)).toBe(0);
+    expect(episodeEntryIndex([], null)).toBe(0);
+  });
+});
+
+describe("the seasons of a show", () => {
+  it("offers the seasons with something to play, in the server's order", () => {
+    expect(overlaySeasons([0, 1, 2, 3], 2)).toEqual([0, 1, 2, 3]);
+    expect(overlaySeasons([1, 2, 5], 5)).toEqual([1, 2, 5]);
+  });
+
+  it("drops what is not a season's number, and a season listed twice", () => {
+    expect(overlaySeasons([1, "2", null, 2.5, -1, 2, 2, NaN], 1)).toEqual([
+      1, 2,
+    ]);
+  });
+
+  it("always has the season that is playing, at its place", () => {
+    expect(overlaySeasons([1, 3], 2)).toEqual([1, 2, 3]);
+    expect(overlaySeasons([1, 2], 4)).toEqual([1, 2, 4]);
+    expect(overlaySeasons(null, 1)).toEqual([1]);
+    expect(overlaySeasons(undefined, null)).toEqual([]);
+  });
+
+  it("keeps a whole tab in view each side of the one in focus", () => {
+    const count = 20;
+    const viewport = 800;
+    expect(seasonStripWidth(count)).toBeGreaterThan(viewport);
+    const visible = (index: number, offset: number) =>
+      index * SEASON_TAB_STEP >= offset &&
+      index * SEASON_TAB_STEP + SEASON_TAB_WIDTH <= offset + viewport;
+
+    let offset = 0;
+    for (let index = 0; index < count; index += 1) {
+      offset = seasonStripOffset({ index, offset, count, viewport });
+      expect(visible(index, offset)).toBe(true);
+      if (index + 1 < count) expect(visible(index + 1, offset)).toBe(true);
+    }
+    expect(offset).toBe(seasonStripWidth(count) - viewport);
+    for (let index = count - 1; index >= 0; index -= 1) {
+      offset = seasonStripOffset({ index, offset, count, viewport });
+      expect(visible(index, offset)).toBe(true);
+      if (index > 0) expect(visible(index - 1, offset)).toBe(true);
+    }
+    expect(offset).toBe(0);
+  });
+
+  it("does not move a strip that fits", () => {
+    for (let index = 0; index < 5; index += 1) {
+      expect(
+        seasonStripOffset({ index, offset: 0, count: 5, viewport: 800 }),
+      ).toBe(0);
+    }
+    expect(seasonStripWidth(0)).toBe(0);
+  });
+
+  it("reads the episodes out of a season's answer, and nothing out of another", () => {
+    const episodes = [{ episodeNumber: 1 }, { episodeNumber: 2 }];
+    expect(seasonEpisodesOf({ episodes })).toBe(episodes);
+    expect(seasonEpisodesOf({ episodes: [] })).toEqual([]);
+    expect(seasonEpisodesOf({ title: "A show" })).toBeNull();
+    expect(seasonEpisodesOf({ episodes: [{ title: "No number" }] })).toBeNull();
+    expect(seasonEpisodesOf({ episodes: [null] })).toBeNull();
+    expect(seasonEpisodesOf(null)).toBeNull();
+    expect(seasonEpisodesOf(undefined)).toBeNull();
+  });
+
+  it("says why a season has no row", () => {
+    expect(seasonUnavailableLine(3, "failed")).toBe(
+      "Season 3 could not be loaded",
+    );
+    expect(seasonUnavailableLine(0, "empty")).toBe(
+      "Specials has nothing to play",
+    );
+  });
 });
 
 describe("what is written about an episode", () => {
@@ -182,6 +293,14 @@ describe("what is written about an episode", () => {
       "Now playing · E1 · Welcome to Widow's Bay!",
     );
     expect(nowPlayingLine(3, null)).toBe("Now playing · Episode 3");
+    // With its season, for a show whose row can be showing another.
+    expect(nowPlayingLine(1, "Welcome to Widow's Bay!", 2)).toBe(
+      "Now playing · S2 · E1 · Welcome to Widow's Bay!",
+    );
+    expect(nowPlayingLine(4, "", 0)).toBe("Now playing · Specials · Episode 4");
+    expect(nowPlayingLine(3, "Low Tide", null)).toBe(
+      "Now playing · E3 · Low Tide",
+    );
   });
 
   it("gives an episode's length in minutes, and hours past the hour", () => {
