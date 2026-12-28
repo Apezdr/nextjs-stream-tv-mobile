@@ -100,7 +100,7 @@ index 58c8b10..8f13050 100644
      }
    }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
-index 54c0ad0..5143a3b 100644
+index 54c0ad0..4881437 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
 @@ -2,6 +2,7 @@ package expo.modules.video.playbackService
@@ -111,15 +111,26 @@ index 54c0ad0..5143a3b 100644
  import android.app.Service
  import android.content.Context
  import android.content.Intent
-@@ -83,6 +84,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -25,6 +26,7 @@ import expo.modules.kotlin.exception.Exceptions
+ import expo.modules.video.R
+ import expo.modules.video.getPlaybackServiceErrorMessage
+ import expo.modules.video.player.VideoPlayer
++import expo.modules.video.utils.RefuseCommandsCallback
+ import kotlinx.coroutines.launch
+ import java.lang.ref.WeakReference
+ 
+@@ -81,8 +83,9 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+ 
+       val mediaSession = MediaSession.Builder(this@ExpoVideoPlaybackService, player)
          .setId("ExpoVideoPlaybackService_${player.hashCode()}")
-         .setCallback(VideoMediaSessionCallback())
+-        .setCallback(VideoMediaSessionCallback())
++        .setCallback(if (videoPlayer.acceptsMediaCommands) VideoMediaSessionCallback() else RefuseCommandsCallback)
          .setCustomLayout(ImmutableList.of(seekBackwardButton, seekForwardButton))
 +        .apply { launchAppIntent()?.let { setSessionActivity(it) } }
          .build()
  
        // Replace the basic media session with a session connected to our playback service.
-@@ -172,6 +174,19 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -172,6 +175,19 @@ class ExpoVideoPlaybackService : MediaSessionService() {
    }
  
    @MainThread
@@ -139,7 +150,7 @@ index 54c0ad0..5143a3b 100644
    private fun createNotification(session: MediaSession, startInForegroundRequired: Boolean = false) {
      if (session.player.currentMediaItem == null) {
        return
-@@ -188,6 +203,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -188,6 +204,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
        .setSmallIcon(androidx.media3.session.R.drawable.media3_icon_circular_play)
        .setContentTitle(contentTitle)
        .setStyle(MediaStyleNotificationHelper.MediaStyle(session))
@@ -671,7 +682,7 @@ index 0000000..09e55b1
 +  }
 +}
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-index 8bae522..c058930 100644
+index 8bae522..36a7c0f 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 @@ -2,6 +2,7 @@ package expo.modules.video.player
@@ -713,7 +724,19 @@ index 8bae522..c058930 100644
        playerBuilderOptions?.seekBackwardIncrement?.let {
          setSeekBackIncrementMs((it).toLong(DurationUnit.MILLISECONDS).coerceIn(1, 999_000))
        }
-@@ -128,9 +137,16 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -88,7 +97,10 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+ 
+   internal val firstFrameEventGenerator: FirstFrameEventGenerator
+   val serviceConnection = PlaybackServiceConnection(WeakReference(this), appContext)
+-  var mediaSession: MediaSession = buildBasicMediaSession(context, player)
++  // False for a player the viewer does not operate: its media session refuses the remote's
++  // play/pause key and every other outside command (RefuseCommandsCallback).
++  val acceptsMediaCommands: Boolean = playerBuilderOptions?.acceptsMediaCommands ?: true
++  var mediaSession: MediaSession = buildBasicMediaSession(context, player, acceptsMediaCommands)
+   val intervalUpdateClock = IntervalUpdateClock(this)
+ 
+   var playing by IgnoreSameSet(false) { new, old ->
+@@ -128,9 +140,16 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
    var duration = 0f
    var isLive = false
  
@@ -730,7 +753,7 @@ index 8bae522..c058930 100644
      }
      userVolume = volume
      sendEvent(PlayerEvent.VolumeChanged(new, old))
-@@ -208,9 +224,18 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -208,9 +227,18 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
      private set(value) {
        val old = field
        field = value
@@ -750,7 +773,7 @@ index 8bae522..c058930 100644
    var seekTolerance: SeekTolerance = SeekTolerance()
      set(value) {
        field = value
-@@ -237,6 +262,11 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -237,6 +265,11 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
        this@VideoPlayer.playing = isPlaying
      }
  
@@ -762,7 +785,7 @@ index 8bae522..c058930 100644
      override fun onTracksChanged(tracks: Tracks) {
        val oldSubtitleTracks = ArrayList(subtitles.availableSubtitleTracks)
        val oldAudioTracks = ArrayList(audioTracks.availableAudioTracks)
-@@ -252,6 +282,7 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -252,6 +285,7 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
        val newCurrentAudioTrack = audioTracks.currentAudioTrack
        val hlsManifest = player.currentManifest as? HlsManifest
        availableVideoTracks = tracks.toVideoTracks(hlsManifest)
@@ -770,7 +793,7 @@ index 8bae522..c058930 100644
        refreshPlaybackInfo()
  
        if (isLoadingNewSource) {
-@@ -319,7 +350,16 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -319,7 +353,16 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
      }
  
      override fun onVolumeChanged(volume: Float) {
@@ -788,7 +811,7 @@ index 8bae522..c058930 100644
          this@VideoPlayer.volume = volume
        }
      }
-@@ -342,12 +382,70 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -342,12 +385,70 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
    }
  
    private val analyticsListener = object : AnalyticsListener {
@@ -860,7 +883,7 @@ index 8bae522..c058930 100644
    init {
      player.addListener(playerListener)
      player.addAnalyticsListener(analyticsListener)
-@@ -412,24 +510,48 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -412,24 +513,48 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
  
    fun prepare() {
      availableVideoTracks = listOf()
@@ -910,7 +933,7 @@ index 8bae522..c058930 100644
    private fun applyPitchCorrection(playbackParameters: PlaybackParameters): PlaybackParameters {
      val speed = playbackParameters.speed
      val pitch = if (preservesPitch) 1f else speed
-@@ -572,27 +694,36 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -572,27 +697,36 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
  // Extension functions
  
  @OptIn(UnstableApi::class)
@@ -1141,6 +1164,20 @@ index 005844f..c6add5b 100644
        return "A playback exception has occurred: $reason"
      }
    }
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlayerBuilderOptions.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlayerBuilderOptions.kt
+index b1e6eee..bd34e46 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlayerBuilderOptions.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlayerBuilderOptions.kt
+@@ -11,5 +11,8 @@ import expo.modules.kotlin.types.OptimizedRecord
+ @OptimizedRecord
+ class PlayerBuilderOptions(
+   @Field var seekBackwardIncrement: Duration? = null,
+-  @Field var seekForwardIncrement: Duration? = null
++  @Field var seekForwardIncrement: Duration? = null,
++  // Whether the system may command the player through its media session.
++  // See RefuseCommandsCallback in MediaSessionUtils.
++  @Field var acceptsMediaCommands: Boolean? = null
+ ) : Record, Serializable
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/Tracks.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/Tracks.kt
 index 28afe31..aa5c8e9 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/Tracks.kt
@@ -1220,6 +1257,71 @@ index b0bfb49..7b36d25 100644
  ) : Record, Serializable {
    private fun toMediaId(): String {
      return "uri:${this.uri}" +
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/MediaSessionUtils.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/MediaSessionUtils.kt
+index b69e694..9aaadc9 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/MediaSessionUtils.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/MediaSessionUtils.kt
+@@ -1,14 +1,59 @@
+ package expo.modules.video.utils
+ 
+ import android.content.Context
++import android.content.Intent
++import androidx.annotation.OptIn
++import androidx.media3.common.Player
++import androidx.media3.common.util.UnstableApi
+ import androidx.media3.exoplayer.ExoPlayer
+ import androidx.media3.session.MediaSession
++import androidx.media3.session.SessionCommands
+ 
+ /**
+  * Creates a basic foreground media session, for receiving commands like play/pause from bluetooth devices.
++ *
++ * A player made with `acceptsMediaCommands: false` gets a session that refuses them
++ * (see [RefuseCommandsCallback]).
+  */
+-internal fun buildBasicMediaSession(context: Context, player: ExoPlayer): MediaSession {
++internal fun buildBasicMediaSession(context: Context, player: ExoPlayer, acceptsCommands: Boolean = true): MediaSession {
+   return MediaSession.Builder(context, player)
+     .setId("ExpoVideoBasicMediaSession_${player.hashCode()}")
++    .apply {
++      if (!acceptsCommands) {
++        setCallback(RefuseCommandsCallback)
++      }
++    }
+     .build()
+ }
++
++/**
++ * For a player the viewer does not operate, such as a banner or a preview.
++ *
++ * Every player has a media session, and the system sends the remote's play/pause key, a
++ * headset's buttons and voice commands to the session of the app that last played sound. With
++ * the default callback a banner clip was paused by the play/pause key and stayed paused.
++ *
++ * The session is kept and made to refuse: no controller is given a command, and a media button
++ * is reported as handled. Having no session would not do: the system skips an app without one
++ * and gives the key to the next app that has one (MediaSessionStack in the platform: "Ignore if
++ * the lastly played app isn't a media app"), so a press on this app's screen would start
++ * another app's player.
++ */
++@OptIn(UnstableApi::class)
++internal object RefuseCommandsCallback : MediaSession.Callback {
++  override fun onConnect(
++    session: MediaSession,
++    controller: MediaSession.ControllerInfo
++  ): MediaSession.ConnectionResult {
++    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
++      .setAvailablePlayerCommands(Player.Commands.EMPTY)
++      .setAvailableSessionCommands(SessionCommands.EMPTY)
++      .build()
++  }
++
++  override fun onMediaButtonEvent(
++    session: MediaSession,
++    controllerInfo: MediaSession.ControllerInfo,
++    intent: Intent
++  ): Boolean = true
++}
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/PictureInPictureUtils.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/PictureInPictureUtils.kt
 index cdfea8e..657d5ce 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/PictureInPictureUtils.kt
@@ -1253,7 +1355,7 @@ index cdfea8e..657d5ce 100644
    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPictureInPictureSupported(activity)) {
      val paramsBuilder = PictureInPictureParams.Builder()
 diff --git a/node_modules/expo-video/build/VideoPlayer.types.d.ts b/node_modules/expo-video/build/VideoPlayer.types.d.ts
-index 8acf5e5..271cd0b 100644
+index 8acf5e5..dfe9dc5 100644
 --- a/node_modules/expo-video/build/VideoPlayer.types.d.ts
 +++ b/node_modules/expo-video/build/VideoPlayer.types.d.ts
 @@ -159,11 +159,22 @@ export declare class VideoPlayer extends SharedObject<VideoPlayerEvents> {
@@ -1320,6 +1422,22 @@ index 8acf5e5..271cd0b 100644
  };
  /**
   * Determines the time that the actual position seeked to may precede or exceed the requested seek position.
+@@ -718,6 +756,15 @@ export type PlayerBuilderOptions = {
+      * @platform android
+      */
+     seekForwardIncrement?: number;
++    /**
++     * Whether the system may command the player: the remote's play/pause key, a headset's
++     * buttons, a voice command. `false` is for a player the viewer does not operate, such as a
++     * banner or a preview. Its media session is kept, so those commands still come to this app
++     * and not to another app's player, and refuses them.
++     * @default true
++     * @platform android
++     */
++    acceptsMediaCommands?: boolean;
+ };
+ /**
+  * Specifies the dynamic range of the video content.
 diff --git a/node_modules/expo-video/ios/Records/VideoSource.swift b/node_modules/expo-video/ios/Records/VideoSource.swift
 index d9a69a0..836ce0e 100644
 --- a/node_modules/expo-video/ios/Records/VideoSource.swift

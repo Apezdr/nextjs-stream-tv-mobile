@@ -37,8 +37,13 @@ jest.mock("@/src/data/hooks/useContent", () => ({
     refetch: mockRefetch,
   }),
 }));
+// What the banner asks its player to be made with (the hook's fourth argument).
+const mockBuilderOptions: unknown[] = [];
 jest.mock("@/src/hooks/useOptimizedVideoPlayer", () => ({
-  useOptimizedVideoPlayer: () => ({ player: mockPlayer, loadedSource: null }),
+  useOptimizedVideoPlayer: (...args: unknown[]) => {
+    mockBuilderOptions.push(args[3]);
+    return { player: mockPlayer, loadedSource: null };
+  },
 }));
 jest.mock("@/src/context/TVAppStateContext", () => ({
   useTVAppState: () => ({ currentMode: "browse" }),
@@ -475,6 +480,34 @@ describe("TV banner: the clip's sound follows the focus", () => {
     expect(mockPlayer.volume).toBe(0);
     wait(1000);
     expect(mockPlayer.volume).toBe(0);
+    banner.unmount();
+  });
+});
+
+// On Android the system gives the remote's play/pause key to a player's media
+// session, not to the banner. The banner's player is made to refuse it (the
+// expo-video patch): a press used to pause the clip, which then sat frozen on
+// screen until the 60 s fallback.
+describe("TV banner: its player takes no commands from the remote's media keys", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockBuilderOptions.length = 0;
+    for (const key of Object.keys(mockListeners)) delete mockListeners[key];
+    mockBannerData = [slide("Alpha", "transcoder")];
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("is made refusing them, and stays the same player across renders", () => {
+    const banner = mount();
+    expect(mockBuilderOptions[0]).toEqual({ acceptsMediaCommands: false });
+
+    // A different object would do, but different contents make a new player.
+    banner.rerender();
+    wait(IMAGE_DWELL_MS);
+    const asMade = new Set(mockBuilderOptions.map((o) => JSON.stringify(o)));
+    expect(asMade.size).toBe(1);
     banner.unmount();
   });
 });

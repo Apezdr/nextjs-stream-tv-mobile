@@ -9,6 +9,7 @@ import { useOptimizedVideoPlayer } from "@/src/hooks/useOptimizedVideoPlayer";
 import { setSourcePolicy } from "@/src/utils/videoRange";
 
 const mockSources: unknown[] = [];
+const mockBuilderOptions: unknown[] = [];
 const mockPlayer = {
   currentTime: 0,
   playing: false,
@@ -19,8 +20,13 @@ const mockPlayer = {
   addListener: () => ({ remove: () => undefined }),
 };
 jest.mock("expo-video", () => ({
-  useVideoPlayer: (source: unknown) => {
+  useVideoPlayer: (
+    source: unknown,
+    _setup: unknown,
+    builderOptions: unknown,
+  ) => {
     mockSources.push(source);
+    mockBuilderOptions.push(builderOptions);
     return mockPlayer;
   },
 }));
@@ -87,6 +93,39 @@ describe("useOptimizedVideoPlayer source pin", () => {
     setSourcePolicy(MASTER, null);
     view.rerender(MASTER);
     expect(new Set(keys()).size).toBe(1);
+    view.unmount();
+  });
+});
+
+// What a player is made with cannot be changed afterwards, so the hook hands
+// the caller's builder options to expo-video as they are.
+describe("useOptimizedVideoPlayer builder options", () => {
+  beforeEach(() => {
+    mockBuilderOptions.length = 0;
+  });
+
+  function mountWith(options?: { acceptsMediaCommands: boolean }) {
+    function Probe() {
+      useOptimizedVideoPlayer(MASTER, undefined, false, options);
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(<Probe />);
+    });
+    return { unmount: () => act(() => renderer.unmount()) };
+  }
+
+  it("passes them on to the player", () => {
+    const options = { acceptsMediaCommands: false };
+    const view = mountWith(options);
+    expect(mockBuilderOptions.at(-1)).toBe(options);
+    view.unmount();
+  });
+
+  it("passes none when the caller gives none", () => {
+    const view = mountWith();
+    expect(mockBuilderOptions.at(-1)).toBeUndefined();
     view.unmount();
   });
 });

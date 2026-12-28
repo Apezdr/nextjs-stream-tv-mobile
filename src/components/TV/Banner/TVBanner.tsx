@@ -61,6 +61,15 @@ const SOUND_ON_FOCUS_MS = 1000; // the focus arriving on a clip that is playing
 const SOUND_ON_BLUR_MS = 500; // the focus leaving
 const SOUND_CORRECTION_MS = 300; // found at the wrong level mid-clip
 
+// The banner is not a player the viewer operates. On Android every player has
+// a media session, and the system gives the remote's play/pause key (and a
+// headset's buttons, and a voice command) to it: a press paused the clip, which
+// then sat frozen on screen until the 60 s fallback. Made with this, the
+// player's session refuses every outside command (the expo-video patch,
+// RefuseCommandsCallback). It keeps the session on purpose: an app without one
+// is skipped, and the key would go to another app's player.
+const BANNER_PLAYER_OPTIONS = { acceptsMediaCommands: false };
+
 // ---- DIAGNOSTICS ---------------------------------------------------------
 // Flip to `__DEV__` to trace the banner state machine. Off by default: these
 // fire on every phase change, status change and heartbeat, and in a
@@ -230,6 +239,8 @@ export default function TVBanner({ style }: TVBannerProps) {
       p.volume = 0; // Start with volume at 0
       p.allowsExternalPlayback = false;
     },
+    false,
+    BANNER_PLAYER_OPTIONS,
   );
 
   // Debug video URL changes
