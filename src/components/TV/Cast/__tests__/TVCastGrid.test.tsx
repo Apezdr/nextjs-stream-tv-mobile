@@ -289,6 +289,24 @@ describe("TVCastGrid", () => {
     });
   });
 
+  // Android stops moving a list for the focus once the view in focus is
+  // clear of the list's fading edges: the edge is the margin.
+  it("keeps the face in focus off the list's edge when given a margin", () => {
+    const plain = draw({ group: castOf(40, 40), columns: 8 }).root;
+    expect(plain.findByType(FlatList).props.fadingEdgeLength).toBeUndefined();
+
+    const { root } = draw({
+      group: castOf(40, 40),
+      columns: 8,
+      focusMargin: 28,
+    });
+    // Only the bottom edge is drawn as a fade.
+    expect(root.findByType(FlatList).props.fadingEdgeLength).toEqual({
+      start: 0,
+      end: 28,
+    });
+  });
+
   it("draws a heading above the faces when given one", () => {
     const { root } = draw({
       group: castOf(7, 7),
