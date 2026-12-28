@@ -128,7 +128,6 @@ function panelProps() {
     onSelectAuto: jest.fn(),
     onSelectTier: jest.fn(),
     onMoreDetails: jest.fn(),
-    onRestart: jest.fn(),
   };
   const props: FullPanelProps = {
     openTab: "captions",
@@ -161,7 +160,6 @@ function panelProps() {
       subheading: "Welcome to Widow's Bay!",
       description: SYNOPSIS,
       onMoreDetails: calls.onMoreDetails,
-      onRestart: calls.onRestart,
     },
   };
   return { props, calls };
@@ -444,9 +442,9 @@ describe("the player's settings panel", () => {
 
       // The last tab has none to its right.
       focusTab(root, "Info");
-      const restart = row(root, "Restart from beginning");
-      expect(restart.props.nextFocusLeft).toBe(tags.Quality);
-      expect(restart.props.nextFocusRight).toBeUndefined();
+      const details = row(root, "More details");
+      expect(details.props.nextFocusLeft).toBe(tags.Quality);
+      expect(details.props.nextFocusRight).toBeUndefined();
     });
 
     it("goes into the list when OK is pressed on a tab header", () => {
@@ -1087,7 +1085,7 @@ describe("the player's settings panel", () => {
       ]);
     });
 
-    it("orders the rows: next episode, cast, the file, credits, the title's page, restart", () => {
+    it("orders the rows: next episode, cast, the file, credits, the title's page", () => {
       const { root } = openInfo({
         upNext: { label: "Next: E4 · Lodging", onPress: jest.fn() },
         cast: EPISODE_CAST,
@@ -1102,7 +1100,6 @@ describe("the player's settings panel", () => {
         "File information",
         "Credits & licenses",
         "More details",
-        "Restart from beginning",
       ]);
       expect(listEntryName(root)).toBe("Next: E4 · Lodging");
     });
@@ -1125,7 +1122,12 @@ describe("the player's settings panel", () => {
       });
       expect(
         rowNames(root).filter((name) => !name.startsWith("info-")),
-      ).toEqual(["More details", "Restart from beginning"]);
+      ).toEqual(["More details"]);
+    });
+
+    it("has no Restart row: that is a button beside Back", () => {
+      const { root } = openInfo();
+      expect(rowNames(root).join(" ")).not.toMatch(/restart/i);
     });
 
     describe("popups", () => {
@@ -1253,29 +1255,22 @@ describe("the player's settings panel", () => {
         info: { ...props.info, onMoreDetails: undefined },
       }));
       expect(rowNames(root)).not.toContain("More details");
-      expect(listEntryName(root)).toBe("Restart from beginning");
     });
 
-    it("restarts only on a second press", () => {
-      const { root, calls } = open({ openTab: "info" });
-      press(root, "Restart from beginning");
-      expect(calls.onRestart).not.toHaveBeenCalled();
-      expect(lines(row(root, "Press again to restart"))).toEqual([
-        "Press again to restart",
-        "Playback starts over from 0:00",
+    it("lets the text take the focus when the tab has no rows", () => {
+      const { root } = open((props) => ({
+        openTab: "info",
+        info: { ...props.info, onMoreDetails: undefined },
+      }));
+      // Nothing but the text is in the list, and it fits: without this the
+      // list would hold nothing the focus could move to.
+      expect(rowNames(root)).toEqual(["info-head", "info-passage-1"]);
+      expect(blocks(root).map((node) => node.props.focusable)).toEqual([
+        true,
+        true,
       ]);
-      press(root, "Press again to restart");
-      expect(calls.onRestart).toHaveBeenCalledTimes(1);
-      // And is ready to be asked again.
-      expect(() => row(root, "Restart from beginning")).not.toThrow();
-    });
-
-    it("forgets the first press when the focus moves away", () => {
-      const { root, calls } = open({ openTab: "info" });
-      press(root, "Restart from beginning");
-      act(() => row(root, "Press again to restart").props.onBlur());
-      press(root, "Restart from beginning");
-      expect(calls.onRestart).not.toHaveBeenCalled();
+      expect(listEntryName(root)).toBe("info-head");
+      expect(named(root, "PanelDivider")).toHaveLength(0);
     });
   });
 

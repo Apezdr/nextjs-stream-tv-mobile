@@ -4,7 +4,8 @@
 // name and numbers, a line of facts, how much is left), the synopsis in
 // the server's own words, who is in it, the picture and sound that are
 // playing beside the file's, and what can be done from here. What each
-// line says is decided in src/utils/playerInfo.ts.
+// line says is decided in src/utils/playerInfo.ts. Restart is not here: it
+// is a button of the title row (RestartButton).
 import { Ionicons } from "@expo/vector-icons";
 import {
   memo,
@@ -66,7 +67,6 @@ export interface InfoTabProps {
   credits?: Credits | null;
   /** Leave the player for the title's page. */
   onMoreDetails?: () => void;
-  onRestart: () => void;
 }
 
 /**
@@ -171,11 +171,7 @@ export const InfoList = memo(
     fileInfo,
     credits,
     onMoreDetails,
-    onRestart,
   }: InfoTabProps) => {
-    // Restarting loses the viewer's place, so it takes two presses. Moving
-    // away from the row forgets the first.
-    const [restartArmed, setRestartArmed] = useState(false);
     // Something to read, opened from a row: it closes back onto that row.
     const [popup, setPopup] = useState<InfoPopup | null>(null);
     const closePopup = useCallback(() => setPopup(null), []);
@@ -185,11 +181,6 @@ export const InfoList = memo(
       () => (description ? splitInfoText(description) : []),
       [description],
     );
-    // A tab that does not fit in the panel is read by moving the focus down
-    // it, a block at a time; one that fits is left alone, so that DOWN from
-    // the tab goes straight to the rows.
-    const readByFocus = focus.listOverflows;
-
     const castGroups = cast ?? [];
     const castLines = useMemo(
       // Not `map(castSummaryLine)`: map's index would be taken for a length.
@@ -213,8 +204,14 @@ export const InfoList = memo(
             ? "credits"
             : onMoreDetails
               ? "details"
-              : "restart";
-    const rowEntry = (row: typeof firstRow) => !readByFocus && firstRow === row;
+              : null;
+    // A tab that does not fit in the panel is read by moving the focus down
+    // it, a block at a time; one that fits is left alone, so that DOWN from
+    // the tab goes straight to the rows. A tab with no rows is read that way
+    // too: something in it has to take the focus.
+    const readByFocus = focus.listOverflows || firstRow === null;
+    const rowEntry = (row: NonNullable<typeof firstRow>) =>
+      !readByFocus && firstRow === row;
 
     const popupSubtitle = [heading, subheading]
       .filter((part): part is string => !!part)
@@ -293,7 +290,7 @@ export const InfoList = memo(
             )}
           </ReadBlock>
         ) : null}
-        <PanelDivider />
+        {firstRow ? <PanelDivider /> : null}
         {upNext ? (
           <PanelRow
             label={upNext.label}
@@ -339,23 +336,6 @@ export const InfoList = memo(
             onPress={onMoreDetails}
           />
         ) : null}
-        <PanelRow
-          label={
-            restartArmed ? "Press again to restart" : "Restart from beginning"
-          }
-          detail={restartArmed ? "Playback starts over from 0:00" : null}
-          icon="play-skip-back"
-          entry={rowEntry("restart")}
-          onPress={() => {
-            if (restartArmed) {
-              setRestartArmed(false);
-              onRestart();
-            } else {
-              setRestartArmed(true);
-            }
-          }}
-          onBlur={() => setRestartArmed(false)}
-        />
         {popup === "cast" && hasCast ? (
           <CastPopup
             groups={castGroups}

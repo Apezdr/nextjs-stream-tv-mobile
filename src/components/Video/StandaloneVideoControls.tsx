@@ -14,6 +14,7 @@ import {
   Animated,
   Platform,
   TVFocusGuideView,
+  findNodeHandle,
   type LayoutChangeEvent,
 } from "react-native";
 
@@ -26,6 +27,7 @@ import PlayerSettingsPanel, {
   PLAYER_PANEL_TABS,
 } from "./PlayerPanel/PlayerSettingsPanel";
 import { QualityTabProps } from "./PlayerPanel/QualityTab";
+import RestartButton from "./PlayerPanel/RestartButton";
 import PlayerScrim from "./PlayerScrim";
 import SeekBar, { type PlayerState, type SeekBarRef } from "./SeekBar";
 import SubtitlePlayer from "./SubtitlePlayer";
@@ -238,6 +240,15 @@ const StandaloneVideoControls = memo(
     const focusDestinations = useMemo(
       () => (seekBarNode ? [seekBarNode] : undefined),
       [seekBarNode],
+    );
+    // UP from the seek bar goes to Back, whatever else is in the title row.
+    // The platform would choose the button nearest the middle of the bar,
+    // which is Restart: a viewer who leaves by UP then OK must not find
+    // another button under the second press.
+    const [backNode, setBackNode] = useState<View | null>(null);
+    const backHandle = useMemo(
+      () => (backNode ? (findNodeHandle(backNode) ?? undefined) : undefined),
+      [backNode],
     );
 
     // Subtitle preferences (persisted)
@@ -595,9 +606,9 @@ const StandaloneVideoControls = memo(
       return () => clearTimeout(timer);
     }, [titleVisible, titleLingering, titleAnim]);
 
-    // While the episode overlay is open the Back button is away with the
-    // rest of the controls, and the title moves into its place: it then
-    // starts where the row of cards under it does.
+    // While the episode overlay is open the Back and Restart buttons are
+    // away with the rest of the controls, and the title moves into their
+    // place: it then starts where the row of cards under it does.
     const [backWidth, setBackWidth] = useState(0);
     const handleBackLayout = useCallback((event: LayoutChangeEvent) => {
       setBackWidth(Math.round(event.nativeEvent.layout.width));
@@ -880,7 +891,7 @@ const StandaloneVideoControls = memo(
     }, [handleSeekBy, registerSeekHandler, unregisterSeekHandler]);
 
     // Restart the current media from the beginning and resume playback. Asked
-    // for twice in the panel's Info tab before it gets here.
+    // for twice on the Restart button before it gets here (RestartButton).
     const handleRestart = useCallback(() => {
       if (!player) return;
       try {
@@ -889,15 +900,13 @@ const StandaloneVideoControls = memo(
       } catch (error) {
         console.warn("🎬 StandaloneVideoControls: Error restarting:", error);
       }
-      setPanelTab(null);
-      resetActivityTimer();
       // The viewer is watching again, from the start: back to the SeekBar,
-      // where SELECT pauses. Deferred past the panel's dismissal, so the
-      // focus the platform restores to this window does not undo it.
+      // where SELECT pauses. Deferred a frame, like the other imperative
+      // focus calls here.
       requestAnimationFrame(() => {
         seekBarRef.current?.focus();
       });
-    }, [player, resetActivityTimer]);
+    }, [player]);
 
     const handleMoreDetails = useCallback(() => {
       setPanelTab(null);
@@ -929,7 +938,8 @@ const StandaloneVideoControls = memo(
     // OK on a card of the overlay. The episode that is playing is only
     // returned to. Another is switched to, one switch at a time: the overlay
     // closes and the focus goes back to the SeekBar, where SELECT pauses,
-    // deferred past the overlay's dismissal as in handleRestart.
+    // deferred past the overlay's dismissal, so the focus the platform
+    // restores to this window does not undo it.
     const handleEpisodeChoice = useCallback(
       (episode: TVDeviceEpisode) => {
         if (episode.episodeNumber === playingEpisodeNumber) {
@@ -1180,7 +1190,6 @@ const StandaloneVideoControls = memo(
               fileInfo: infoFile,
               credits: infoCredits,
               onMoreDetails: onInfoPress ? handleMoreDetails : undefined,
-              onRestart: handleRestart,
             }
           : null,
       [
@@ -1200,7 +1209,6 @@ const StandaloneVideoControls = memo(
         infoCredits,
         onInfoPress,
         handleMoreDetails,
-        handleRestart,
       ],
     );
 
@@ -1255,28 +1263,33 @@ const StandaloneVideoControls = memo(
             destinations={focusDestinations}
             style={styles.mainControlsContainer}
           >
-            {/* 1. Title row: the way out, what is playing, and how it is
-                being delivered. UP from the seek bar reaches Back, which
-                does what the remote's Back button does. LEFT, RIGHT and UP
-                stop there.
+            {/* 1. Title row: the way out, starting over, what is playing,
+                and how it is being delivered. UP from the seek bar reaches
+                Back, which does what the remote's Back button does; RIGHT
+                from it is Restart, which takes two presses (RestartButton).
+                LEFT, RIGHT and UP stop at the ends of the pair.
 
-                Back takes the focus only while the controls show. Hidden,
+                The two take the focus only while the controls show. Hidden,
                 the focus is on the seek bar and a key press both shows the
                 controls and moves the focus: UP would land on a Back button
-                the viewer had not seen yet, one OK away from leaving. */}
+                the viewer had not seen yet, one OK away from leaving.
+
+                Restart keeps its place before the video has a length, drawn
+                faint: the title beside it does not move as a title loads. */}
             <View style={styles.topBar} onLayout={handleTopBarLayout}>
-              {onExitWatchMode ? (
-                <Animated.View
-                  style={{ opacity: fadeAnim }}
-                  onLayout={handleBackLayout}
+              <Animated.View
+                style={{ opacity: fadeAnim }}
+                onLayout={handleBackLayout}
+              >
+                <TVFocusGuideView
+                  trapFocusLeft
+                  trapFocusRight
+                  trapFocusUp
+                  style={styles.topButtons}
                 >
-                  <TVFocusGuideView
-                    trapFocusLeft
-                    trapFocusRight
-                    trapFocusUp
-                    style={styles.backGuide}
-                  >
+                  {onExitWatchMode ? (
                     <PlayerButton
+                      ref={setBackNode}
                       icon="arrow-back"
                       label="Back"
                       onPress={onExitWatchMode}
@@ -1284,9 +1297,14 @@ const StandaloneVideoControls = memo(
                       accessibilityLabel="Back"
                       testID="player-button-back"
                     />
-                  </TVFocusGuideView>
-                </Animated.View>
-              ) : null}
+                  ) : null}
+                  <RestartButton
+                    onRestart={handleRestart}
+                    focusable={controlsVisible}
+                    ready={duration > 0 && !isEpisodeSwitching}
+                  />
+                </TVFocusGuideView>
+              </Animated.View>
               <Animated.View
                 style={[styles.titleGroup, titleStyle]}
                 testID="player-title"
@@ -1370,6 +1388,7 @@ const StandaloneVideoControls = memo(
                 onSeek={handleSeek}
                 onSeekBy={handleSeekBy}
                 onTogglePlay={handleTogglePlay}
+                nextFocusUp={backHandle}
                 // Native initial focus, so it does not depend on the timing of
                 // the imperative requestTVFocus() effect below. Safe as a
                 // STATIC true: the SeekBar is rendered unconditionally and
@@ -1535,10 +1554,6 @@ const EPISODES_MARKER_HEIGHT = 18;
 const EPISODES_MARKER_ICON = 14;
 
 const styles = StyleSheet.create({
-  backGuide: {
-    marginRight: 16,
-  },
-
   buttonRow: {
     alignItems: "center",
     flexDirection: "row",
@@ -1737,6 +1752,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 40,
     paddingTop: 32,
     width: "100%",
+  },
+
+  // Back and Restart, spaced like the row of buttons under the seek bar.
+  topButtons: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+    marginRight: 16,
   },
 });
 

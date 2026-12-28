@@ -42,6 +42,12 @@ interface SeekBarProps {
   onStartSeeking?: () => void;
   onStopSeeking?: () => void;
   hasTVPreferredFocus?: boolean;
+  /**
+   * The view UP goes to, as a node handle, when more than one is above the
+   * bar. The platform's own search is used while that view cannot take the
+   * focus.
+   */
+  nextFocusUp?: number;
   playerState?: PlayerState;
   stateMessage?: string;
   stateProgress?: number; // 0-1 for states that have progress
@@ -85,6 +91,7 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
       onStartSeeking,
       onStopSeeking,
       hasTVPreferredFocus = false,
+      nextFocusUp,
       playerState = "normal",
       stateMessage,
       stateProgress: _stateProgress,
@@ -453,6 +460,7 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
         }}
         isTVSelectable={true}
         hasTVPreferredFocus={hasTVPreferredFocus}
+        nextFocusUp={nextFocusUp}
       >
         {/* Main content container with icon and seek bar */}
         <View style={styles.mainContentContainer}>
