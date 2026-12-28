@@ -111,7 +111,6 @@ interface PanelRowProps {
   /** Focus enters the list on this row. One row of a list at most. */
   entry?: boolean;
   onPress: () => void;
-  onBlur?: () => void;
   accessibilityLabel?: string;
   testID?: string;
 }
@@ -128,7 +127,6 @@ export const PanelRow = memo(
     disabled = false,
     entry = false,
     onPress,
-    onBlur,
     accessibilityLabel,
     testID,
   }: PanelRowProps) => {
@@ -147,7 +145,6 @@ export const PanelRow = memo(
           onPress();
         }}
         onFocus={focus.onFocus}
-        onBlur={onBlur}
         focusable={!disabled}
         isTVSelectable={!disabled}
         disabled={disabled}
