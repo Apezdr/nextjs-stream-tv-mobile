@@ -73,13 +73,33 @@ describe("episodeRowEntryOffset", () => {
     expect(episodeRowEntryOffset(1, 8, VIEWPORT)).toBe(0);
   });
 
-  it("puts a later episode second, the one before it whole", () => {
+  it("puts a later episode in the middle of the picture", () => {
     const offset = episodeRowEntryOffset(4, 12, VIEWPORT);
-    expect(episodeCardLeft(4) - offset).toBe(
-      EPISODE_ROW_PADDING + EPISODE_CARD_STEP,
+    expect(episodeCardLeft(4) - offset + EPISODE_CARD_WIDTH / 2).toBe(
+      VIEWPORT / 2,
     );
+    // As much of the row before it as after: a whole card and part of
+    // another on each side.
     expect(whole(3, offset)).toBe(true);
-    expect(whole(6, offset)).toBe(true);
+    expect(whole(5, offset)).toBe(true);
+    expect(whole(2, offset)).toBe(false);
+    expect(whole(6, offset)).toBe(false);
+  });
+
+  it("opens the same way on any episode the row can centre", () => {
+    const place = (index: number) =>
+      episodeCardLeft(index) - episodeRowEntryOffset(index, 12, VIEWPORT);
+    expect(place(2)).toBe(place(4));
+    expect(place(9)).toBe(place(4));
+  });
+
+  it("leaves the row where it is when the entry card takes the focus", () => {
+    for (const index of [0, 1, 2, 5, 10, 11]) {
+      const offset = episodeRowEntryOffset(index, 12, VIEWPORT);
+      expect(
+        episodeRowOffset({ index, offset, count: 12, viewport: VIEWPORT }),
+      ).toBe(offset);
+    }
   });
 
   it("stops at the end of the row", () => {
@@ -156,12 +176,7 @@ describe("episodeEntryIndex", () => {
     expect(episodeEntryIndex(episodes, 5)).toBe(2);
   });
 
-  it("opens on the card the focus was last on", () => {
-    expect(episodeEntryIndex(episodes, 5, 6)).toBe(3);
-  });
-
-  it("falls back when either is not in the list", () => {
-    expect(episodeEntryIndex(episodes, 5, 12)).toBe(2);
+  it("opens on the first card when the one playing is not in the list", () => {
     expect(episodeEntryIndex(episodes, 1)).toBe(0);
     expect(episodeEntryIndex([], 1)).toBe(0);
   });
@@ -181,8 +196,6 @@ describe("episodeEntryIndex", () => {
       progressPercent: 25,
     });
     expect(episodeEntryIndex(season, null)).toBe(1);
-    // The card the focus was last on still comes first.
-    expect(episodeEntryIndex(season, null, 4)).toBe(3);
   });
 
   it("opens another season on its first episode when none or all are finished", () => {

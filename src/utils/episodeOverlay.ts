@@ -76,8 +76,9 @@ function clampRowOffset(offset: number, count: number, viewport: number) {
 
 /**
  * How far the row is scrolled when it opens on the card at `index`: that
- * card second, the one before it whole, and the ones that follow filling
- * the rest. A season is mostly watched forwards.
+ * card in the middle of the picture, with as much of the row before it as
+ * after. A card near either end of the row stands where the row stops.
+ * Every opening on the same episode then looks the same.
  */
 export function episodeRowEntryOffset(
   index: number,
@@ -85,7 +86,7 @@ export function episodeRowEntryOffset(
   viewport: number,
 ): number {
   return clampRowOffset(
-    episodeCardLeft(index) - EPISODE_ROW_LEAD,
+    episodeCardLeft(index) + EPISODE_CARD_WIDTH / 2 - viewport / 2,
     count,
     viewport,
   );
@@ -130,29 +131,25 @@ export function episodePictureLoaded(index: number, focusIndex: number) {
 }
 
 /**
- * The card a season's row opens on. The card the focus was last on comes
- * first, while the same episode is still playing. After that, the season
- * that is playing opens on the episode that is playing, and any other on
- * the first episode the viewer has not finished: a season is taken up
- * where it was left. `playingEpisodeNumber` is null for a season that is
- * not the one playing.
+ * The card a season's row opens on. The season that is playing opens on
+ * the episode that is playing, every time: where the focus was when the
+ * overlay last closed is not kept. Any other season opens on the first
+ * episode the viewer has not finished: a season is taken up where it was
+ * left. `playingEpisodeNumber` is null for a season that is not the one
+ * playing.
  */
 export function episodeEntryIndex(
   episodes: readonly (Pick<TVDeviceEpisode, "episodeNumber"> &
     Partial<Pick<TVDeviceEpisode, "watchHistory" | "duration">>)[],
   playingEpisodeNumber: number | null,
-  lastFocusedEpisodeNumber?: number | null,
 ): number {
-  const find = (episodeNumber: number | null | undefined) =>
-    episodeNumber == null
-      ? -1
-      : episodes.findIndex(
-          (episode) => episode.episodeNumber === episodeNumber,
-        );
-  const remembered = find(lastFocusedEpisodeNumber);
-  if (remembered >= 0) return remembered;
   if (playingEpisodeNumber != null) {
-    return Math.max(0, find(playingEpisodeNumber));
+    return Math.max(
+      0,
+      episodes.findIndex(
+        (episode) => episode.episodeNumber === playingEpisodeNumber,
+      ),
+    );
   }
   const unfinished = episodes.findIndex(
     (episode) => !isWatchCompleted(episode.watchHistory, episode.duration),
