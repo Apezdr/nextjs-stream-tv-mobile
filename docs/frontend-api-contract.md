@@ -111,7 +111,7 @@ Since the 27 September 2026 server release, these GETs return a **weak** ETag
 | `/notifications`, `HEAD /notifications?count=true` | Not called by the app yet |
 | `/sync/pullPlayback` | Not called by the app yet |
 | `/watchlist?action=status` | Rate-limited: `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `Retry-After` on 429 |
-| `/media/cast` | `Cache-Control: private, no-cache`. Not in a server release yet (§7.3) |
+| `/media/cast` | `Cache-Control: private, no-cache`. In the server's main since 2026-12-27; not confirmed deployed (§7.3) |
 | `/api/status` | `Cache-Control: no-store` from server commit `0fe6d6a` (2026-10-10; live once the production image is rebuilt). Before that it sent no `Cache-Control` at all; the client defeats OS caches itself either way (§14) |
 
 Everything else is `no-store, private` (including `/media` and
@@ -805,7 +805,7 @@ Since the 2026-10-24 server release every `/media` response carries at most 24 p
 
 This client: the info screens read `cast || metadata.cast`, so the first operand wins and the mobile one still shows its first 10. The mobile episode screen shows a "+N" tile after the guest stars (and after the cast) when the count exceeds the people sent.
 
-**The rest of a list: `GET /api/authenticated/media/cast`.** One of the two lists, a page at a time. On the server's `feat/media-cast-route` (`nextjs-stream` PR #50), not merged as of 2026-12-27; a server without it answers 404.
+**The rest of a list: `GET /api/authenticated/media/cast`.** One of the two lists, a page at a time. In the server's main since 2026-12-27 (`nextjs-stream` PR #50, commit `2c2a14d`); whether that build is deployed was not confirmed when this was written. A server without the route answers 404.
 
 | Parameter | Values |
 | --- | --- |
