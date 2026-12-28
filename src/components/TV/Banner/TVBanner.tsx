@@ -53,6 +53,14 @@ const VIDEO_READY_TIMEOUT_MS = 10000;
 // can return the same dead links.
 const LINK_REFRESH_MIN_MS = 30000;
 
+// How long the clip's sound takes to move. It is heard only while the banner
+// has the focus, so it rises and falls with the picture when the banner is in
+// focus, and with the focus when a clip is already on screen.
+const SOUND_WITH_PICTURE_MS = 2000; // the clip fading in, or back to the picture
+const SOUND_ON_FOCUS_MS = 1000; // the focus arriving on a clip that is playing
+const SOUND_ON_BLUR_MS = 500; // the focus leaving
+const SOUND_CORRECTION_MS = 300; // found at the wrong level mid-clip
+
 // ---- DIAGNOSTICS ---------------------------------------------------------
 // Flip to `__DEV__` to trace the banner state machine. Off by default: these
 // fire on every phase change, status change and heartbeat, and in a
@@ -185,18 +193,32 @@ export default function TVBanner({ style }: TVBannerProps) {
   const currentVideoURLRef = useRef(currentVideoURL);
   currentVideoURLRef.current = currentVideoURL;
 
-  // Volume fade animation state
+  // Volume fade animation state: the running fade, where it is heading and
+  // when it gets there.
   const volumeFadeIntervalRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
+  const volumeFadeTargetRef = useRef(0);
+  const volumeFadeEndsAtRef = useRef(0);
 
   // Banner focus state for TV remote navigation
   const bannerRef = useRef<View>(null);
   const [isBannerFocused, setIsBannerFocused] = useState(false);
 
-  // Track volume state for focus-aware muting
-  const [volumeBeforeFocusLoss, setVolumeBeforeFocusLoss] = useState<number>(1);
-  const [isMutedDueToFocusLoss, setIsMutedDueToFocusLoss] = useState(false);
+  // The cycle runs only on the home page, in front, and not while the viewer
+  // is stepping through slides.
+  const isCycleRunning = currentMode === "browse" && isFocused && !isNavigating;
+
+  // Whether the clip should be heard: a clip is on screen, the banner itself
+  // has the focus and the cycle is running. The volume is always moved toward
+  // this answer (see "The clip's volume" below); nothing remembers how the
+  // volume came to be where it is.
+  const isClipAudible =
+    isCycleRunning &&
+    isBannerFocused &&
+    (currentPhase === "fadeToVideo" || currentPhase === "video");
+  const isClipAudibleRef = useRef(isClipAudible);
+  isClipAudibleRef.current = isClipAudible;
 
   // Create optimized video player instance with focus-aware resource management
   const { player, loadedSource } = useOptimizedVideoPlayer(
@@ -236,7 +258,8 @@ export default function TVBanner({ style }: TVBannerProps) {
     }
   }, [bannerData, currentBannerIndex]);
 
-  // Fade volume in or out over duration
+  // Fade volume in or out over duration (0 = at once). One fade at a time: a
+  // new one replaces the last and starts from the level that one had reached.
   const fadeVolume = useCallback(
     (targetVolume: number, duration: number) => {
       if (!player) return;
@@ -244,17 +267,36 @@ export default function TVBanner({ style }: TVBannerProps) {
       // Clear any existing fade
       if (volumeFadeIntervalRef.current) {
         clearInterval(volumeFadeIntervalRef.current);
+        volumeFadeIntervalRef.current = null;
       }
 
-      const startVolume = player.volume;
+      let startVolume: number;
+      try {
+        startVolume = player.volume;
+      } catch {
+        dbg("Player released before volume fade");
+        return;
+      }
       const volumeChange = targetVolume - startVolume;
       // 100ms, not 50ms. Every write is a JSI call that posts a main-queue
       // message, and the fewer we have in flight at once the less pressure we
       // put on the looper during MediaCodec init — which is exactly when these
       // fades run. Still imperceptible as a fade.
       const stepDuration = 100;
-      const steps = duration / stepDuration;
+      const steps = Math.round(duration / stepDuration);
       let currentStep = 0;
+
+      // Nothing to fade through: set it and be done.
+      if (steps < 1 || volumeChange === 0) {
+        try {
+          player.volume = targetVolume;
+        } catch {
+          dbg("Player released before volume change");
+        }
+        return;
+      }
+      volumeFadeTargetRef.current = targetVolume;
+      volumeFadeEndsAtRef.current = Date.now() + duration;
 
       dbg(
         `Starting volume fade from ${startVolume} to ${targetVolume} over ${duration}ms`,
@@ -443,12 +485,11 @@ export default function TVBanner({ style }: TVBannerProps) {
             // could still be true from the clip's previous play and would
             // swallow the real playToEnd.
             fadeBackTriggeredRef.current = false;
-            player.volume = 0; // Ensure volume starts at 0
+            // The clip starts silent. If the banner has the focus, the
+            // volume effect ("The clip's volume") brings the sound in with the
+            // picture; it runs after this, in the same commit.
+            player.volume = 0;
             player.play();
-            // Only fade volume in if banner is focused
-            if (isBannerFocused && !isMutedDueToFocusLoss) {
-              fadeVolume(1, 2000);
-            }
           } catch {
             dbg("Player released during fadeToVideo phase");
           }
@@ -471,10 +512,7 @@ export default function TVBanner({ style }: TVBannerProps) {
         dbg(`Starting fade back to image`);
         imageOpacity.value = withTiming(1, { duration: 2000 });
 
-        // Fade volume out over 2 seconds (only if not already muted due to focus loss)
-        if (!isMutedDueToFocusLoss) {
-          fadeVolume(0, 2000);
-        }
+        // The sound goes with the picture: see "The clip's volume".
 
         // After fade completes, stop video and move to next slide
         schedulePhase(() => {
@@ -506,7 +544,6 @@ export default function TVBanner({ style }: TVBannerProps) {
     imageOpacity,
     player,
     isVideoReady,
-    fadeVolume,
     refreshLinks,
   ]);
 
@@ -683,11 +720,17 @@ export default function TVBanner({ style }: TVBannerProps) {
         dbg(`Video ready to play, setting isVideoReady to true`);
         setIsVideoReady(true);
 
-        // Ensure volume is at 0 when video becomes ready
-        try {
-          player.volume = 0;
-        } catch {
-          dbg("Player released when video became ready");
+        // A clip that is waiting to be shown starts silent. Only then: the
+        // player says "ready" again each time a clip that is playing has
+        // stalled and goes on, and silencing it there left a banner in focus
+        // without sound until the next slide. Reads the ref for the reason
+        // given at currentPhaseRef.
+        if (currentPhaseRef.current === "image") {
+          try {
+            player.volume = 0;
+          } catch {
+            dbg("Player released when video became ready");
+          }
         }
 
         // If we're in image phase and video is now ready, start the fade transition
@@ -764,6 +807,22 @@ export default function TVBanner({ style }: TVBannerProps) {
     const timeListener = player.addListener("timeUpdate", ({ currentTime }) => {
       videoPositionRef.current = currentTime;
 
+      // LEVEL check on the sound, twice a second while a clip plays. The
+      // volume effect acts when the answer changes; this catches a volume
+      // that is wrong while the answer stands still, whoever moved it. A fade
+      // in progress is left to finish.
+      if (volumeFadeIntervalRef.current === null) {
+        const wanted = isClipAudibleRef.current ? 1 : 0;
+        try {
+          if (player.volume !== wanted) {
+            dbg("Volume found at the wrong level", { wanted });
+            fadeVolume(wanted, SOUND_CORRECTION_MS);
+          }
+        } catch {
+          // Player released; nothing to correct.
+        }
+      }
+
       // Duration is usually still unknown at sourceLoad; pick it up as soon as
       // the player resolves it. Guarded so this only ever fires once per clip.
       if (!isUsableDuration(videoDuration)) {
@@ -806,6 +865,7 @@ export default function TVBanner({ style }: TVBannerProps) {
     videoDuration,
     advancePhase,
     refreshLinks,
+    fadeVolume,
   ]);
 
   // LEVEL-triggered readiness, alongside the edge-triggered listener above.
@@ -904,6 +964,7 @@ export default function TVBanner({ style }: TVBannerProps) {
       mode: currentMode,
       nav: isNavigating,
       bannerFocused: isBannerFocused,
+      audible: isClipAudible,
       idx: currentBannerIndex,
       n: bannerData?.length ?? 0,
       dur: videoDuration,
@@ -994,14 +1055,6 @@ export default function TVBanner({ style }: TVBannerProps) {
             if (player.playing === false) {
               dbg(`Video is ready but not playing, starting playback`);
               player.play();
-            }
-            // Ensure volume is at full if fade didn't complete (only if banner is focused)
-            if (
-              player.volume < 1 &&
-              isBannerFocused &&
-              !isMutedDueToFocusLoss
-            ) {
-              player.volume = 1;
             }
           } catch {
             dbg("Player released during video phase");
@@ -1430,58 +1483,89 @@ export default function TVBanner({ style }: TVBannerProps) {
 
   useTVEventHandler(tvEventHandler);
 
-  // Focus-aware volume control
+  // The clip's volume. This is the one place that decides it.
+  //
+  // It runs whenever the answer to "should the clip be heard" may have
+  // changed, compares that answer with the volume as it is now, and moves the
+  // volume there. It keeps no record of earlier focus changes, so one that
+  // arrives at an awkward moment cannot leave the sound in the wrong place.
+  //
+  // What this replaced kept a "muted because the focus left" flag. The flag
+  // was set only if the volume was above zero at the instant the focus left,
+  // and the sound came back only if the flag was set. So a banner focused
+  // after its clip had started in silence stayed silent, and the focus passing
+  // through the banner (up from a row to the top bar) started a fade in that
+  // the focus leaving, with the volume still at zero, did not stop.
+  //
+  // Declared after the state machine's effect on purpose: on the commit that
+  // starts a clip that effect zeroes the volume and plays, and this one then
+  // brings the sound in.
   useEffect(() => {
     if (!player) return;
+    const wanted = isClipAudible ? 1 : 0;
 
-    if (isBannerFocused) {
-      // Banner gained focus - restore volume if it was muted due to focus loss
-      if (isMutedDueToFocusLoss) {
-        dbg("Banner gained focus - restoring volume");
-        setIsMutedDueToFocusLoss(false);
+    let duration: number;
+    if (wanted === 1) {
+      duration =
+        currentPhase === "fadeToVideo"
+          ? SOUND_WITH_PICTURE_MS
+          : SOUND_ON_FOCUS_MS;
+    } else if (!isCycleRunning) {
+      duration = 0;
+    } else if (!isBannerFocused) {
+      duration = SOUND_ON_BLUR_MS;
+    } else if (currentPhase === "fadeToImage") {
+      duration = SOUND_WITH_PICTURE_MS;
+    } else {
+      duration = 0;
+    }
 
-        // Determine appropriate volume based on current phase
-        let targetVolume = volumeBeforeFocusLoss;
-        if (currentPhase === "video") {
-          targetVolume = 1; // Full volume during video phase
-        } else if (
-          currentPhase === "fadeToVideo" ||
-          currentPhase === "fadeToImage"
-        ) {
-          // Don't interfere with ongoing fade transitions
-          return;
-        } else {
-          targetVolume = 0; // Muted during image phase
-        }
-
-        // Fade volume back in over 1 second
-        fadeVolume(targetVolume, 1000);
+    if (volumeFadeIntervalRef.current !== null) {
+      // A fade already heading there is left alone, unless this one would get
+      // there sooner (the focus leaving while the clip fades out).
+      if (
+        volumeFadeTargetRef.current === wanted &&
+        Date.now() + duration >= volumeFadeEndsAtRef.current
+      ) {
+        return;
       }
     } else {
-      // Banner lost focus - fade out volume and keep muted
-      if (!isMutedDueToFocusLoss) {
-        try {
-          if (player.volume > 0) {
-            dbg("Banner lost focus - fading out volume");
-            setVolumeBeforeFocusLoss(player.volume);
-            setIsMutedDueToFocusLoss(true);
-
-            // Fade volume out over 500ms
-            fadeVolume(0, 500);
-          }
-        } catch {
-          dbg("Player released during banner focus loss");
-        }
+      try {
+        if (player.volume === wanted) return;
+      } catch {
+        dbg("Player released before the volume was checked");
+        return;
       }
     }
+
+    dbg("Volume to", { wanted, duration, phase: currentPhase });
+    fadeVolume(wanted, duration);
   }, [
+    isClipAudible,
+    isCycleRunning,
     isBannerFocused,
-    player,
     currentPhase,
-    volumeBeforeFocusLoss,
-    isMutedDueToFocusLoss,
+    player,
     fadeVolume,
   ]);
+
+  // The focusable view is not drawn while the list loads, has failed or is
+  // empty, and a view that goes away does not say the focus has left it.
+  const isBannerDrawn = !isBannerLoading && !bannerError && !!currentBanner;
+  useEffect(() => {
+    if (!isBannerDrawn) setIsBannerFocused(false);
+  }, [isBannerDrawn]);
+
+  // A fade still running when the banner goes away would keep writing to a
+  // player that has been released.
+  useEffect(() => {
+    return () => {
+      if (volumeFadeIntervalRef.current) {
+        clearInterval(volumeFadeIntervalRef.current);
+        volumeFadeIntervalRef.current = null;
+      }
+    };
+  }, []);
 
   // Show loading state
   if (isBannerLoading) {

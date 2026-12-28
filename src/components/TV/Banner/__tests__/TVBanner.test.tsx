@@ -49,6 +49,14 @@ jest.mock("@/src/utils/navigationHelper", () => ({
 jest.mock("expo-router/react-navigation", () => ({
   useIsFocused: () => true,
 }));
+// The remote's keys reach the banner through this hook; the tests press them.
+let mockKeyHandler: ((event: unknown) => void) | undefined;
+jest.mock("react-native/Libraries/Components/TV/useTVEventHandler", () => ({
+  __esModule: true,
+  default: (handler: (event: unknown) => void) => {
+    mockKeyHandler = handler;
+  },
+}));
 jest.mock("expo-video", () => {
   const { useEffect } = jest.requireActual("react");
   return {
@@ -108,6 +116,8 @@ function emit(event: string, payload: unknown) {
 }
 const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
 const clipFails = () => emit("statusChange", { status: "error" });
+const press = (key: "left" | "right") =>
+  act(() => mockKeyHandler?.({ eventType: key }));
 
 function mount() {
   let renderer!: ReactTestRenderer;
@@ -119,10 +129,20 @@ function mount() {
       .findAllByType(Text)
       .map((node) => node.props.children)
       .filter((child) => typeof child === "string");
+  // The banner is one focusable view; the platform tells it when the focus
+  // arrives and leaves.
+  const focusable = () =>
+    renderer.root.findAll(
+      (node) =>
+        node.props.hasTVPreferredFocus === true &&
+        typeof node.props.onFocus === "function",
+    )[0];
   return {
     texts,
     rerender: () => act(() => renderer.update(<TVBanner />)),
     unmount: () => act(() => renderer.unmount()),
+    focus: () => act(() => focusable().props.onFocus({})),
+    blur: () => act(() => focusable().props.onBlur({})),
   };
 }
 
@@ -255,6 +275,206 @@ describe("TV banner: new links when a clip fails", () => {
     wait(IMAGE_DWELL_MS);
     emit("statusChange", { status: "readyToPlay" });
     expect(mockPlayer.play).toHaveBeenCalledTimes(1);
+    banner.unmount();
+  });
+});
+
+// The clip is heard only while the banner has the focus. Each case here was a
+// way for the two to come apart: the sound off with the focus on the banner,
+// or on with the focus somewhere else.
+describe("TV banner: the clip's sound follows the focus", () => {
+  let warn: jest.SpyInstance;
+  let log: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    log = jest.spyOn(console, "log").mockImplementation(() => undefined);
+    mockPlayer.play.mockClear();
+    mockPlayer.pause.mockClear();
+    mockPlayer.volume = 0;
+    for (const key of Object.keys(mockListeners)) delete mockListeners[key];
+    mockBannerData = [
+      slide("Alpha", "transcoder"),
+      slide("Bravo", "transcoder"),
+    ];
+  });
+  afterEach(() => {
+    warn.mockRestore();
+    log.mockRestore();
+    jest.useRealTimers();
+  });
+
+  // The picture shows for 3 s, the clip is ready, and it fades in over 2 s.
+  const clipStarts = () => {
+    wait(IMAGE_DWELL_MS);
+    emit("statusChange", { status: "readyToPlay" });
+  };
+  const FADE_IN_MS = 2000;
+
+  it("is heard when the clip starts with the focus on the banner", () => {
+    const banner = mount();
+    banner.focus();
+    clipStarts();
+    expect(mockPlayer.volume).toBe(0);
+    wait(FADE_IN_MS + 100);
+    expect(mockPlayer.volume).toBe(1);
+    banner.unmount();
+  });
+
+  it("is silent from start to end while the focus is elsewhere", () => {
+    const banner = mount();
+    clipStarts();
+    wait(FADE_IN_MS);
+    wait(10000);
+    expect(mockPlayer.volume).toBe(0);
+    banner.unmount();
+  });
+
+  it("is heard when the focus arrives on a clip that started without it", () => {
+    const banner = mount();
+    banner.focus();
+    // The viewer moves down to a row while the picture still shows.
+    banner.blur();
+    clipStarts();
+    wait(FADE_IN_MS);
+    wait(4000);
+    expect(mockPlayer.volume).toBe(0);
+
+    banner.focus();
+    wait(1100);
+    expect(mockPlayer.volume).toBe(1);
+    banner.unmount();
+  });
+
+  it("goes quiet when the focus leaves and comes back with it", () => {
+    const banner = mount();
+    banner.focus();
+    clipStarts();
+    wait(FADE_IN_MS + 100);
+
+    banner.blur();
+    wait(600);
+    expect(mockPlayer.volume).toBe(0);
+    wait(3000);
+    expect(mockPlayer.volume).toBe(0);
+
+    banner.focus();
+    wait(1100);
+    expect(mockPlayer.volume).toBe(1);
+    banner.unmount();
+  });
+
+  it("stays quiet when the focus only passes through", () => {
+    const banner = mount();
+    banner.focus();
+    clipStarts();
+    wait(FADE_IN_MS + 100);
+    banner.blur();
+    wait(3000);
+
+    // Up from a row, through the banner, to the top bar: the focus arrives
+    // and has left before the sound has begun to rise.
+    banner.focus();
+    wait(50);
+    banner.blur();
+    wait(2000);
+    expect(mockPlayer.volume).toBe(0);
+    banner.unmount();
+  });
+
+  it("stays quiet when the focus leaves just as the clip starts", () => {
+    const banner = mount();
+    banner.focus();
+    clipStarts();
+    wait(50);
+    banner.blur();
+    wait(1000);
+    expect(mockPlayer.volume).toBe(0);
+    wait(FADE_IN_MS);
+    expect(mockPlayer.volume).toBe(0);
+    banner.unmount();
+  });
+
+  it("is heard when the focus arrives while the clip fades in", () => {
+    const banner = mount();
+    clipStarts();
+    wait(1000);
+    banner.focus();
+    wait(FADE_IN_MS + 100);
+    expect(mockPlayer.volume).toBe(1);
+    banner.unmount();
+  });
+
+  it("keeps its sound when the clip stalls and goes on", () => {
+    const banner = mount();
+    banner.focus();
+    clipStarts();
+    wait(FADE_IN_MS + 100);
+    wait(5000);
+
+    // The player ran out of data, then has enough again.
+    emit("statusChange", { status: "loading" });
+    wait(1500);
+    emit("statusChange", { status: "readyToPlay" });
+    expect(mockPlayer.volume).toBe(1);
+    wait(2000);
+    expect(mockPlayer.volume).toBe(1);
+    banner.unmount();
+  });
+
+  it("puts the sound back if anything else turns it down mid-clip", () => {
+    const banner = mount();
+    banner.focus();
+    clipStarts();
+    wait(FADE_IN_MS + 100);
+
+    mockPlayer.volume = 0;
+    emit("timeUpdate", { currentTime: 6 });
+    wait(500);
+    expect(mockPlayer.volume).toBe(1);
+
+    // And the other way: the focus has gone, the sound must not come up.
+    banner.blur();
+    wait(600);
+    mockPlayer.volume = 1;
+    emit("timeUpdate", { currentTime: 8 });
+    wait(500);
+    expect(mockPlayer.volume).toBe(0);
+    banner.unmount();
+  });
+
+  it("fades out with the clip and in again with the next one", () => {
+    const banner = mount();
+    banner.focus();
+    clipStarts();
+    wait(FADE_IN_MS + 100);
+
+    emit("playToEnd", {});
+    wait(1000);
+    expect(mockPlayer.volume).toBeGreaterThan(0);
+    expect(mockPlayer.volume).toBeLessThan(1);
+    wait(1100);
+    expect(mockPlayer.volume).toBe(0);
+    wait(1000); // the pause on the picture; then the next slide
+    expect(banner.texts()).toContain("Bravo");
+
+    clipStarts();
+    wait(FADE_IN_MS + 100);
+    expect(mockPlayer.volume).toBe(1);
+    banner.unmount();
+  });
+
+  it("goes quiet at once when the viewer changes slide", () => {
+    const banner = mount();
+    banner.focus();
+    clipStarts();
+    wait(FADE_IN_MS + 100);
+
+    press("right");
+    expect(mockPlayer.volume).toBe(0);
+    wait(1000);
+    expect(mockPlayer.volume).toBe(0);
     banner.unmount();
   });
 });
