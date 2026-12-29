@@ -7,8 +7,9 @@
 //
 // How the remote moves through it:
 //
-// - It opens with the focus on the episode that is playing, or on the card
-//   the focus was last on while that same episode plays.
+// - It opens with the focus on the episode that is playing, in the middle
+//   of the row where the row allows. Every opening is the same: the card
+//   the focus was on when it last closed is not kept.
 // - LEFT and RIGHT move along the row, and the row moves under the focus
 //   (EpisodeRow). The line above the row is about the card in focus.
 // - OK plays the episode in focus; on the one that is playing it only
@@ -35,7 +36,6 @@
 // The gradient the band is read against is not drawn here. It is the
 // player's, under the captions (PlayerScrim, mode `episodes`).
 import { Ionicons } from "@expo/vector-icons";
-import { useQueryClient } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
@@ -56,10 +56,7 @@ import EpisodeRow, {
 } from "./EpisodeRow";
 import SeasonStrip from "./SeasonStrip";
 
-import {
-  heldSeasonEpisodes,
-  useSeasonEpisodes,
-} from "@/src/data/hooks/queries/useSeasonEpisodes";
+import { useSeasonEpisodes } from "@/src/data/hooks/queries/useSeasonEpisodes";
 import type { TVDeviceEpisode } from "@/src/data/types/content.types";
 import {
   EPISODE_BAND_BOTTOM,
@@ -88,12 +85,6 @@ export { EPISODE_ROW_MOVE_MS };
 /** How long the line above the row takes to change what it holds. */
 export const SEASON_LINE_FADE_MS = 120;
 
-/** The card the focus was on, and the season it belongs to. */
-export interface EpisodeFocus {
-  seasonNumber: number | null;
-  episodeNumber: number;
-}
-
 export interface EpisodeOverlayProps {
   open: boolean;
   /** The episodes of the season that is playing. */
@@ -111,19 +102,12 @@ export interface EpisodeOverlayProps {
    * show named, the overlay offers them.
    */
   seasons?: readonly number[] | null;
-  /** The card the focus was on when the overlay last closed. */
-  lastFocused?: EpisodeFocus | null;
   /**
    * OK on a card. The player decides what choosing it does. An episode of
    * a season that is not the one playing comes with that season.
    */
   onSelect: (episode: TVDeviceEpisode, choice?: EpisodeSeasonChoice) => void;
   onClose: () => void;
-  /** The focus moved to a card of the season given. */
-  onFocusEpisode?: (
-    episode: TVDeviceEpisode,
-    seasonNumber: number | null,
-  ) => void;
   /** The viewer did something in the overlay. */
   onActivity?: () => void;
 }
@@ -138,14 +122,11 @@ const OpenOverlay = ({
   seasonNumber = null,
   showId = null,
   seasons = null,
-  lastFocused = null,
   onSelect,
   onClose,
-  onFocusEpisode,
   onActivity,
 }: EpisodeOverlayProps) => {
   const { width: viewport } = useWindowDimensions();
-  const queryClient = useQueryClient();
 
   const tabs = useMemo(
     () => (showId ? overlaySeasons(seasons, seasonNumber) : []),
@@ -153,27 +134,11 @@ const OpenOverlay = ({
   );
   const hasSeasons = seasonNumber != null && tabs.length > 1;
 
-  // The season the overlay opens on: the one the focus was last in, while
-  // its episodes are still held, otherwise the one that is playing. Settled
-  // once, like the card.
-  const [entrySeason] = useState(() => {
-    const remembered = lastFocused?.seasonNumber;
-    if (
-      hasSeasons &&
-      remembered != null &&
-      remembered !== seasonNumber &&
-      tabs.includes(remembered) &&
-      (heldSeasonEpisodes(queryClient, showId, remembered)?.length ?? 0) > 0
-    ) {
-      return remembered;
-    }
-    return seasonNumber;
-  });
-
   // The season whose episodes the row shows: the one whose tab last took
-  // the focus. Its episodes are asked for once the focus has rested there.
-  const [shownSeason, setShownSeason] = useState(entrySeason);
-  const [restedSeason, setRestedSeason] = useState(entrySeason);
+  // the focus, and the one that is playing as the overlay opens. Another
+  // season's episodes are asked for once the focus has rested on its tab.
+  const [shownSeason, setShownSeason] = useState(seasonNumber);
+  const [restedSeason, setRestedSeason] = useState(seasonNumber);
   useEffect(() => {
     if (shownSeason === restedSeason) return;
     const timer = setTimeout(
@@ -194,13 +159,7 @@ const OpenOverlay = ({
 
   // Where a season's row opens.
   const entryIndexOf = (list: TVDeviceEpisode[]) =>
-    episodeEntryIndex(
-      list,
-      showsPlayingSeason ? playingEpisodeNumber : null,
-      lastFocused && lastFocused.seasonNumber === shownSeason
-        ? lastFocused.episodeNumber
-        : null,
-    );
+    episodeEntryIndex(list, showsPlayingSeason ? playingEpisodeNumber : null);
 
   // The card in focus, and the season it is in: the line above the row is
   // about it. Before any card of the season showing has had the focus, it
@@ -248,10 +207,8 @@ const OpenOverlay = ({
       setOnSeasons(false);
       setFocus({ season: shownSeasonRef.current, index });
       onActivity?.();
-      const episode = shownRef.current?.[index];
-      if (episode) onFocusEpisode?.(episode, shownSeasonRef.current);
     },
-    [onActivity, onFocusEpisode],
+    [onActivity],
   );
 
   const handleCardPress = useCallback(

@@ -8,7 +8,7 @@
  * the title page keeps for its own episode list (`queryKeys.tvSeason`), so
  * a season looked at there is shown here at once, and the other way round.
  */
-import { QueryClient, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { queryKeys } from "@/src/data/query/queryKeys";
 import { shouldRetryQuery } from "@/src/data/query/queryState";
@@ -67,16 +67,4 @@ export function useSeasonEpisodes(
   const failed =
     wanted && !episodes && ask && (query.isError || query.isSuccess);
   return { episodes, loading: wanted && !episodes && !failed, failed };
-}
-
-/** The episodes of a season already held, without asking for anything. */
-export function heldSeasonEpisodes(
-  queryClient: QueryClient,
-  showId: string | null | undefined,
-  season: number | null | undefined,
-): TVDeviceEpisode[] | null {
-  if (!showId || season == null) return null;
-  return seasonEpisodesOf(
-    queryClient.getQueryData(queryKeys.tvSeason(showId, season)),
-  );
 }

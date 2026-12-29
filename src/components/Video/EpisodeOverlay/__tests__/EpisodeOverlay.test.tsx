@@ -47,8 +47,10 @@ import type {
   WatchHistory,
 } from "@/src/data/types/content.types";
 import {
+  EPISODE_CARD_WIDTH,
   EPISODE_PICTURE_WINDOW,
   SEASON_LOAD_WAIT_MS,
+  episodeCardLeft,
   episodeRowEntryOffset,
   episodeRowOffset,
   episodeRowWidth,
@@ -135,7 +137,6 @@ function open(overrides: Partial<EpisodeOverlayProps> = {}) {
   const calls = {
     onSelect: jest.fn(),
     onClose: jest.fn(),
-    onFocusEpisode: jest.fn(),
     onActivity: jest.fn(),
   };
   const props: EpisodeOverlayProps = {
@@ -156,7 +157,19 @@ function open(overrides: Partial<EpisodeOverlayProps> = {}) {
     );
   });
   opened.add(renderer);
-  return { renderer, root: renderer.root, calls, props };
+  /** Closes the overlay and opens it again, as the Episodes button does. */
+  const reopen = () => {
+    for (const shown of [false, true]) {
+      act(() =>
+        renderer.update(
+          <QueryClientProvider client={queryClient}>
+            <EpisodeOverlay {...props} open={shown} />
+          </QueryClientProvider>,
+        ),
+      );
+    }
+  };
+  return { renderer, root: renderer.root, calls, props, reopen };
 }
 
 /** A show of three seasons and its specials, the first season playing. */
@@ -268,12 +281,14 @@ describe("EpisodeOverlay", () => {
     expect(lines(root)).toContain("Season 1");
   });
 
-  it("opens on the card the focus was last on", () => {
-    const { root } = open({
-      lastFocused: { seasonNumber: 1, episodeNumber: 6 },
-    });
-    expect(asking(root)).toEqual(["episode-card-6"]);
-    expect(textOf(root, "episode-overlay-heading")).toBe("E6 · The Cannery");
+  it("opens on the episode that is playing every time, wherever the focus was left", () => {
+    const { root, reopen } = open();
+    focus(root, 6);
+    expect(focused(root)).toEqual(["episode-card-6"]);
+    reopen();
+    expect(asking(root)).toEqual(["episode-card-3"]);
+    expect(focused(root)).toEqual(["episode-card-3"]);
+    expect(textOf(root, "episode-overlay-heading")).toBe("E3 · The Ferry");
   });
 
   it("leaves the season out when it is not known", () => {
@@ -282,13 +297,12 @@ describe("EpisodeOverlay", () => {
   });
 
   it("says what the card in focus is, and what OK does on it", () => {
-    const { root, calls, props } = open();
+    const { root, calls } = open();
     focus(root, 2);
     expect(focused(root)).toEqual(["episode-card-2"]);
     expect(textOf(root, "episode-overlay-heading")).toBe("E2 · Lodging");
     expect(textOf(root, "episode-overlay-action")).toBe("Resume");
     expect(lines(root)).toEqual(expect.arrayContaining(["37 min", "HDR"]));
-    expect(calls.onFocusEpisode).toHaveBeenLastCalledWith(props.episodes[1], 1);
     expect(calls.onActivity).toHaveBeenCalled();
 
     focus(root, 5);
@@ -389,7 +403,7 @@ describe("EpisodeOverlay", () => {
     expect(cards(root)).toHaveLength(30);
   });
 
-  it("starts the row where the entry card is in view, and moves it under the focus", () => {
+  it("starts the row with the entry card in the middle, and moves it under the focus", () => {
     // The row is moved on the native side, which a test does not run:
     // what is checked is where it is sent.
     const timing = jest.spyOn(Animated, "timing");
@@ -402,6 +416,9 @@ describe("EpisodeOverlay", () => {
     const entry = episodeRowEntryOffset(11, 30, VIEWPORT);
     expect(entry).toBeGreaterThan(0);
     expect(translateX).toBe(-entry);
+    expect(episodeCardLeft(11) - entry + EPISODE_CARD_WIDTH / 2).toBe(
+      VIEWPORT / 2,
+    );
     const sentTo = () => {
       const [, config] = timing.mock.calls[timing.mock.calls.length - 1];
       return -(config.toValue as number);
@@ -582,8 +599,6 @@ describe("EpisodeOverlay", () => {
         seasonNumber: 2,
         episodes: second,
       });
-      focus(root, 3);
-      expect(calls.onFocusEpisode).toHaveBeenLastCalledWith(second[2], 2);
     });
 
     it("says so when a season cannot be loaded, or has nothing to play", async () => {
@@ -612,21 +627,21 @@ describe("EpisodeOverlay", () => {
       expect(seasonRequest).toHaveBeenCalledTimes(2);
     });
 
-    it("opens on the season the focus was last in while its episodes are held", () => {
-      const lastFocused = { seasonNumber: 2, episodeNumber: 4 };
-      // Not held: the season that is playing, on the episode that is.
-      const fresh = open({ ...SHOW, lastFocused }).root;
-      expect(textOf(fresh, "episode-overlay-season")).toBe("Season 1");
-      expect(asking(fresh)).toEqual(["episode-card-3"]);
-
+    it("opens on the season that is playing every time, whichever the focus was left in", () => {
       queryClient.setQueryData(
         queryKeys.tvSeason("show-1", 2),
         answer(otherSeason(6)),
       );
-      const { root } = open({ ...SHOW, lastFocused });
+      const { root, reopen } = open(SHOW);
+      focusSeason(root, 2);
+      focus(root, 4);
       expect(textOf(root, "episode-overlay-season")).toBe("Season 2");
-      expect(asking(root)).toEqual(["episode-card-4"]);
       expect(textOf(root, "episode-overlay-heading")).toBe("E4 · Part 4");
+
+      reopen();
+      expect(textOf(root, "episode-overlay-season")).toBe("Season 1");
+      expect(asking(root)).toEqual(["episode-card-3"]);
+      expect(textOf(root, "episode-overlay-heading")).toBe("E3 · The Ferry");
       expect(seasonRequest).not.toHaveBeenCalled();
     });
   });
