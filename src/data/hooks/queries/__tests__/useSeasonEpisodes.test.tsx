@@ -6,7 +6,6 @@ import { ReactTestRenderer, act, create } from "react-test-renderer";
 
 import {
   SeasonEpisodes,
-  heldSeasonEpisodes,
   useSeasonEpisodes,
 } from "@/src/data/hooks/queries/useSeasonEpisodes";
 import { queryKeys } from "@/src/data/query/queryKeys";
@@ -119,9 +118,6 @@ describe("useSeasonEpisodes", () => {
     expect(view.now.episodes).toHaveLength(4);
     expect(view.now.loading).toBe(false);
     expect(request).not.toHaveBeenCalled();
-    expect(heldSeasonEpisodes(queryClient, "show-1", 3)).toHaveLength(4);
-    expect(heldSeasonEpisodes(queryClient, "show-1", 2)).toBeNull();
-    expect(heldSeasonEpisodes(queryClient, null, 3)).toBeNull();
   });
 
   it("fails on an answer the server refuses, and on one that is not a season's", async () => {

@@ -18,7 +18,7 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 
-import EpisodeOverlay, { EpisodeFocus } from "./EpisodeOverlay/EpisodeOverlay";
+import EpisodeOverlay from "./EpisodeOverlay/EpisodeOverlay";
 import { AudioTabProps } from "./PlayerPanel/AudioTab";
 import { CaptionsTabProps } from "./PlayerPanel/CaptionsTab";
 import { InfoTabProps } from "./PlayerPanel/InfoTab";
@@ -938,31 +938,9 @@ const StandaloneVideoControls = memo(
       onInfoPress?.();
     }, [onInfoPress, resetActivityTimer]);
 
-    // The episode overlay is entered on the card the focus was last on, in
-    // the season it was in, for as long as the same episode plays; after
-    // that, on the one playing.
+    // The episode overlay is entered on the episode that is playing, every
+    // time it opens.
     const playingEpisodeNumber = currentEpisodeNumber || 1;
-    const playingKey = `${seasonNumber ?? ""}:${playingEpisodeNumber}`;
-    const lastEpisodeFocus = useRef<{
-      playing: string;
-      focus: EpisodeFocus;
-    } | null>(null);
-    const handleEpisodeFocus = useCallback(
-      (episode: TVDeviceEpisode, focusSeason: number | null) => {
-        lastEpisodeFocus.current = {
-          playing: playingKey,
-          focus: {
-            seasonNumber: focusSeason,
-            episodeNumber: episode.episodeNumber,
-          },
-        };
-      },
-      [playingKey],
-    );
-    const lastEpisodeFocused =
-      lastEpisodeFocus.current?.playing === playingKey
-        ? lastEpisodeFocus.current.focus
-        : null;
 
     // OK on a card of the overlay. The episode that is playing is only
     // returned to. Another is switched to, one switch at a time: the overlay
@@ -1575,10 +1553,8 @@ const StandaloneVideoControls = memo(
           seasonNumber={seasonNumber}
           showId={showId}
           seasons={seasons}
-          lastFocused={lastEpisodeFocused}
           onSelect={handleEpisodeChoice}
           onClose={closeEpisodes}
-          onFocusEpisode={handleEpisodeFocus}
           onActivity={resetActivityTimer}
         />
       </View>
