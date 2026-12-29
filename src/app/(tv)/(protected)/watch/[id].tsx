@@ -1,7 +1,12 @@
 // src/app/(tv)/(protected)/watch/[id].tsx
 import { Image } from "expo-image";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import {
+  Href,
+  useFocusEffect,
+  useLocalSearchParams,
+  useRouter,
+} from "expo-router";
 import { BufferOptions, VideoPlayer, VideoView } from "expo-video";
 import {
   useEffect,
@@ -921,7 +926,14 @@ export default function WatchPage() {
     setVideoPlayingState(false);
     resetActivityTimer();
     setMode("browse");
-    router.back();
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      // Opened by a link from outside the app while the app was not running:
+      // nothing is under this page, and Back left the viewer in a player that
+      // no longer saved its position.
+      router.replace("/(tv)/(protected)/(browse)/" as Href);
+    }
   }, [
     flushCurrentProgress,
     endSession,
