@@ -13,6 +13,10 @@ import {
   NavigationRoute,
   TOP_NAV_CONFIG,
 } from "@/src/constants/TopNavConstants";
+import {
+  clearPageOpenedByTopBar,
+  markPageOpenedByTopBar,
+} from "@/src/utils/topBarOpen";
 
 // Create a TV-compatible TouchableOpacity
 interface TVTouchableProps extends React.ComponentProps<
@@ -112,6 +116,7 @@ const TopNavItem: React.FC<TopNavItemProps> = ({
       clearTimeout(focusTimeoutRef.current);
       focusTimeoutRef.current = null;
     }
+    markPageOpenedByTopBar();
     router.push(route.path as any, {
       dangerouslySingular: true,
     });
@@ -136,10 +141,12 @@ const TopNavItem: React.FC<TopNavItemProps> = ({
       focusTimeoutRef.current = setTimeout(() => {
         const currentPathname = pathnameRef.current;
         const notActive = !isRouteActive(route, currentPathname);
-        if (notActive)
+        if (notActive) {
+          markPageOpenedByTopBar();
           router.push(route.path as any, {
             dangerouslySingular: true,
           });
+        }
       }, TOP_NAV_CONFIG.FOCUS_DELAY);
     }
     onFocus?.();
@@ -158,6 +165,8 @@ const TopNavItem: React.FC<TopNavItemProps> = ({
       clearTimeout(focusTimeoutRef.current);
       focusTimeoutRef.current = null;
     }
+    // Whatever this tab opened, the focus is no longer resting on it.
+    clearPageOpenedByTopBar();
     Animated.parallel([
       Animated.timing(scaleAnim, {
         toValue: 1,

@@ -23,6 +23,7 @@ import { useBanner } from "@/src/data/hooks/useContent";
 import { BannerItem } from "@/src/data/types/content.types";
 import { useOptimizedVideoPlayer } from "@/src/hooks/useOptimizedVideoPlayer";
 import { navigationHelper } from "@/src/utils/navigationHelper";
+import { wasPageOpenedByTopBar } from "@/src/utils/topBarOpen";
 
 interface TVBannerProps {
   style?: ViewStyle;
@@ -213,6 +214,11 @@ export default function TVBanner({ style }: TVBannerProps) {
   // Banner focus state for TV remote navigation
   const bannerRef = useRef<View>(null);
   const [isBannerFocused, setIsBannerFocused] = useState(false);
+  // Home opened from its top bar tab leaves the focus on the tab: the banner
+  // asks for the focus as it is drawn only when no tab opened the page (the
+  // app starting). Read once, as the banner mounts: the list may arrive after
+  // the viewer has moved on.
+  const [openedByTopBar] = useState(wasPageOpenedByTopBar);
 
   // The cycle runs only on the home page, in front, and not while the viewer
   // is stepping through slides.
@@ -1621,7 +1627,7 @@ export default function TVBanner({ style }: TVBannerProps) {
         {/* Single banner with animated opacity */}
         <Animated.View style={[styles.bannerLayer, animatedBannerStyle]}>
           <Pressable
-            hasTVPreferredFocus
+            hasTVPreferredFocus={!openedByTopBar}
             focusable
             ref={bannerRef}
             style={styles.bannerTouchable}
@@ -1633,6 +1639,15 @@ export default function TVBanner({ style }: TVBannerProps) {
           </Pressable>
         </Animated.View>
       </TVFocusGuideView>
+      {/* The mark of the focus: the border the cards in the rows below wear.
+          Always mounted, so nothing is created under the focus. */}
+      <View
+        pointerEvents="none"
+        style={[
+          styles.focusBorder,
+          !isBannerFocused && styles.focusBorderHidden,
+        ]}
+      />
     </View>
   );
 }
@@ -1733,6 +1748,19 @@ const styles = StyleSheet.create({
     color: "#CCCCCC",
     fontSize: 14,
     marginLeft: 15,
+  },
+  focusBorder: {
+    borderColor: "#FFFFFF",
+    borderRadius: 10,
+    borderWidth: 3,
+    bottom: 0,
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
+  focusBorderHidden: {
+    opacity: 0,
   },
   imageOverlay: {
     bottom: 0,

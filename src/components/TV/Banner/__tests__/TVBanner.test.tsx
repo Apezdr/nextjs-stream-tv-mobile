@@ -4,11 +4,15 @@
 // banner asking for the list again when it gives up on a clip: where it asks,
 // how often, and that a clip failing on screen fades back at once.
 import React from "react";
-import { Text } from "react-native";
+import { StyleSheet, Text } from "react-native";
 import { ReactTestRenderer, act, create } from "react-test-renderer";
 
 import TVBanner from "@/src/components/TV/Banner/TVBanner";
 import { BannerItem } from "@/src/data/types/content.types";
+import {
+  clearPageOpenedByTopBar,
+  markPageOpenedByTopBar,
+} from "@/src/utils/topBarOpen";
 
 type Listener = (payload: any) => void;
 const mockListeners: Record<string, Set<Listener>> = {};
@@ -139,11 +143,21 @@ function mount() {
   const focusable = () =>
     renderer.root.findAll(
       (node) =>
-        node.props.hasTVPreferredFocus === true &&
+        node.props.focusable === true &&
         typeof node.props.onFocus === "function",
     )[0];
+  // The border drawn round the banner while it has the focus.
+  const borderShows = () =>
+    renderer.root
+      .findAll(
+        (node) =>
+          typeof node.type === "string" && node.props.pointerEvents === "none",
+      )
+      .some((node) => StyleSheet.flatten(node.props.style)?.opacity !== 0);
   return {
     texts,
+    asksForFocus: () => focusable().props.hasTVPreferredFocus === true,
+    borderShows,
     rerender: () => act(() => renderer.update(<TVBanner />)),
     unmount: () => act(() => renderer.unmount()),
     focus: () => act(() => focusable().props.onFocus({})),
@@ -508,6 +522,60 @@ describe("TV banner: its player takes no commands from the remote's media keys",
     wait(IMAGE_DWELL_MS);
     const asMade = new Set(mockBuilderOptions.map((o) => JSON.stringify(o)));
     expect(asMade.size).toBe(1);
+    banner.unmount();
+  });
+});
+
+// The banner used to take the focus whenever it was drawn. Opening Home from
+// its tab in the top bar moved the focus off the tab and into the banner: its
+// sound came on with nothing on screen showing where the focus was.
+describe("TV banner: where the focus is", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    for (const key of Object.keys(mockListeners)) delete mockListeners[key];
+    mockBannerData = [slide("Alpha", "transcoder")];
+    clearPageOpenedByTopBar();
+  });
+  afterEach(() => {
+    clearPageOpenedByTopBar();
+    jest.useRealTimers();
+  });
+
+  it("asks for the focus as it is drawn when no tab opened the page", () => {
+    const banner = mount();
+    expect(banner.asksForFocus()).toBe(true);
+    banner.unmount();
+  });
+
+  it("leaves the focus on the tab that opened the page", () => {
+    markPageOpenedByTopBar();
+    const banner = mount();
+    expect(banner.asksForFocus()).toBe(false);
+
+    // The answer is the one from when the banner was mounted: the viewer may
+    // have moved on before the list arrived or the banner was drawn again.
+    clearPageOpenedByTopBar();
+    banner.rerender();
+    expect(banner.asksForFocus()).toBe(false);
+    banner.unmount();
+  });
+
+  it("asks again the next time it is mounted with no tab involved", () => {
+    markPageOpenedByTopBar();
+    mount().unmount();
+    clearPageOpenedByTopBar();
+    const banner = mount();
+    expect(banner.asksForFocus()).toBe(true);
+    banner.unmount();
+  });
+
+  it("draws its border only while it has the focus", () => {
+    const banner = mount();
+    expect(banner.borderShows()).toBe(false);
+    banner.focus();
+    expect(banner.borderShows()).toBe(true);
+    banner.blur();
+    expect(banner.borderShows()).toBe(false);
     banner.unmount();
   });
 });
