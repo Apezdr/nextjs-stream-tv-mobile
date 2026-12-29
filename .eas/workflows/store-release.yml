@@ -1,0 +1,78 @@
+# A store release in one run: take the next versionCode, build the Android
+# store bundle (profile production_tv), submit it to Google Play and to the
+# Amazon Appstore.
+#
+#   eas workflow:run .eas/workflows/store-release.yml
+#   eas workflow:run .eas/workflows/store-release.yml -F release_notes="What changed"
+#
+# It builds the project directory as it is on this machine, the way `eas build`
+# does. To submit a build that already exists, run store-submit.yml instead.
+#
+# An OTA update never comes through here: `yarn ota` publishes those.
+#
+# Nothing in this workflow may edit eas.json, the "scripts" block of
+# package.json or .gitignore before the build: the runtime version is a
+# fingerprint of them, and the build would come out unable to take OTA updates
+# published from the repository.
+#
+# Setup and details: docs/store-release.md
+name: Store release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        default: false
+        description: "Build, then rehearse Amazon without submitting and skip Google Play"
+      play_track:
+        type: choice
+        options:
+          - production
+          - beta
+          - alpha
+          - internal
+        default: production
+        description: "Google Play track"
+      release_notes:
+        type: string
+        required: false
+        description: "Release notes for the Amazon listing (left as they are when empty)"
+      bump_version_code:
+        type: boolean
+        default: true
+        description: "Take the next versionCode before building (turn off when it was set by hand)"
+
+jobs:
+  version_code:
+    name: Version code
+    environment: production
+    env:
+      BUMP: ${{ inputs.bump_version_code }}
+    steps:
+      - uses: eas/checkout
+      - name: Take the next versionCode
+        run: |
+          if [ "$BUMP" = "false" ]; then
+            echo "Keeping the versionCode EAS holds."
+          else
+            node scripts/release/next-version-code.mjs
+          fi
+
+  build:
+    name: Build the store bundle
+    needs: [version_code]
+    type: build
+    params:
+      platform: android
+      profile: production_tv
+
+  submit:
+    name: Submit to both stores
+    needs: [build]
+    uses: ./.eas/workflows/store-submit.yml
+    with:
+      build_id: ${{ needs.build.outputs.build_id }}
+      dry_run: ${{ inputs.dry_run }}
+      play_track: ${{ inputs.play_track }}
+      release_notes: ${{ inputs.release_notes }}

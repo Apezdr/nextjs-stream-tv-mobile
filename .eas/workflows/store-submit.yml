@@ -1,0 +1,95 @@
+# Submits one finished Android store build to Google Play and to the Amazon
+# Appstore. store-release.yml calls it after its build; run it by hand for a
+# build that already exists:
+#
+#   eas workflow:run .eas/workflows/store-submit.yml -F build_id=<EAS build id>
+#   eas workflow:run .eas/workflows/store-submit.yml -F build_id=<EAS build id> -F dry_run=true
+#
+# A dry run rehearses the Amazon submission (everything but the last call, then
+# puts Amazon back as it was) and leaves Google Play alone: EAS Submit has no
+# rehearsal.
+#
+# Setup, the variables it reads and what each store does next: docs/store-release.md
+name: Store submit
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        type: string
+        required: true
+        description: "EAS build to submit (a production_tv Android build)"
+      dry_run:
+        type: boolean
+        default: false
+        description: "Rehearse Amazon without submitting; skip Google Play"
+      play_track:
+        type: choice
+        options:
+          - production
+          - beta
+          - alpha
+          - internal
+        default: production
+        description: "Google Play track"
+      release_notes:
+        type: string
+        required: false
+        description: "Release notes for the Amazon listing (left as they are when empty)"
+  workflow_call:
+    inputs:
+      build_id:
+        type: string
+        required: true
+      dry_run:
+        type: boolean
+        default: false
+      play_track:
+        type: choice
+        options:
+          - production
+          - beta
+          - alpha
+          - internal
+        default: production
+      release_notes:
+        type: string
+        required: false
+
+jobs:
+  google_play:
+    name: Google Play
+    if: ${{ !inputs.dry_run }}
+    environment: production
+    env:
+      BUILD_ID: ${{ inputs.build_id }}
+      PLAY_TRACK: ${{ inputs.play_track }}
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      # On the runner only. eas.json in the repository must not change: see the
+      # script for why.
+      - name: Choose the Play track
+        run: node scripts/release/write-play-submit-profile.mjs
+      # Uses the Google service account key stored with the project on EAS.
+      - name: Submit to Google Play
+        run: npx --yes eas-cli@latest submit --platform android --id "$BUILD_ID" --profile production --non-interactive --wait
+
+  amazon_appstore:
+    name: Amazon Appstore
+    environment: production
+    env:
+      DRY_RUN: ${{ inputs.dry_run }}
+      RELEASE_NOTES: ${{ inputs.release_notes }}
+    steps:
+      - uses: eas/checkout
+      - uses: eas/download_build
+        id: bundle
+        with:
+          build_id: ${{ inputs.build_id }}
+          extensions: [aab]
+      # Amazon's API takes APKs only, so one is made from the same bundle.
+      - name: Make the APK from the bundle
+        run: bash scripts/release/aab-to-amazon-apk.sh "${{ steps.bundle.outputs.artifact_path }}" "$HOME/amazon/app.apk"
+      - name: Submit to the Amazon Appstore
+        run: node scripts/release/amazon-submit.mjs --apk "$HOME/amazon/app.apk"
