@@ -92,7 +92,7 @@ index 58c8b10..8f13050 100644
      }
    }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
-index 54c0ad0..4881437 100644
+index 54c0ad0..a49dd3f 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/playbackService/ExpoVideoPlaybackService.kt
 @@ -2,6 +2,7 @@ package expo.modules.video.playbackService
@@ -122,7 +122,21 @@ index 54c0ad0..4881437 100644
          .build()
  
        // Replace the basic media session with a session connected to our playback service.
-@@ -172,6 +175,19 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -101,7 +104,12 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+       val session = mediaSessions.remove(player)
+       session?.release()
+       if (mediaSessions.isEmpty()) {
+-        cleanup()
++        // Cleaned up in this same step, not through cleanup(): that one posts its work to the
++        // main queue, and a player that registered before the work ran had its new session
++        // released by it. The video then played with no media session at all: no notification,
++        // no lock-screen or picture-in-picture controls, and media buttons went to another app.
++        // It happened when one player was released just as the next one registered.
++        cleanupNow()
+         stopSelf()
+       } else {
+         setMostRecentInteractionSession(findMostRecentInteractionSession())
+@@ -172,6 +180,19 @@ class ExpoVideoPlaybackService : MediaSessionService() {
    }
  
    @MainThread
@@ -142,7 +156,7 @@ index 54c0ad0..4881437 100644
    private fun createNotification(session: MediaSession, startInForegroundRequired: Boolean = false) {
      if (session.player.currentMediaItem == null) {
        return
-@@ -188,6 +204,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+@@ -188,6 +209,7 @@ class ExpoVideoPlaybackService : MediaSessionService() {
        .setSmallIcon(androidx.media3.session.R.drawable.media3_icon_circular_play)
        .setContentTitle(contentTitle)
        .setStyle(MediaStyleNotificationHelper.MediaStyle(session))
@@ -150,6 +164,45 @@ index 54c0ad0..4881437 100644
        .build()
  
      val notificationId = session.player.hashCode()
+@@ -206,21 +228,26 @@ class ExpoVideoPlaybackService : MediaSessionService() {
+ 
+   private fun cleanup() {
+     appContext.mainQueue.launch {
+-      stopForeground(Service.STOP_FOREGROUND_REMOVE)
+-      isForeground = false
++      cleanupNow()
++    }
++  }
+ 
+-      hideAllNotifications()
++  @MainThread
++  private fun cleanupNow() {
++    stopForeground(Service.STOP_FOREGROUND_REMOVE)
++    isForeground = false
+ 
+-      val sessionsToRelease = mediaSessions.values.toList()
+-      mediaSessions.clear()
+-      for (session in sessionsToRelease) {
+-        session.release()
+-      }
++    hideAllNotifications()
+ 
+-      val notificationManager: NotificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+-        notificationManager.deleteNotificationChannel(CHANNEL_ID)
+-      }
++    val sessionsToRelease = mediaSessions.values.toList()
++    mediaSessions.clear()
++    for (session in sessionsToRelease) {
++      session.release()
++    }
++
++    val notificationManager: NotificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++      notificationManager.deleteNotificationChannel(CHANNEL_ID)
+     }
+   }
+ 
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/DisplayHdr.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/DisplayHdr.kt
 new file mode 100644
 index 0000000..56fd838
