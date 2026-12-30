@@ -1,5 +1,5 @@
 diff --git a/node_modules/react-native-video/android/src/main/java/com/brentvatne/react/VideoDecoderInfoModule.kt b/node_modules/react-native-video/android/src/main/java/com/brentvatne/react/VideoDecoderInfoModule.kt
-index 2cd41ca..48e3fba 100644
+index 396f238..868fa97 100644
 --- a/node_modules/react-native-video/android/src/main/java/com/brentvatne/react/VideoDecoderInfoModule.kt
 +++ b/node_modules/react-native-video/android/src/main/java/com/brentvatne/react/VideoDecoderInfoModule.kt
 @@ -5,6 +5,7 @@ import android.media.MediaDrm
@@ -10,17 +10,7 @@ index 2cd41ca..48e3fba 100644
  import com.facebook.react.bridge.Promise
  import com.facebook.react.bridge.ReactApplicationContext
  import com.facebook.react.bridge.ReactContextBaseJavaModule
-@@ -58,15 +59,55 @@ class VideoDecoderInfoModule(reactContext: ReactApplicationContext?) : ReactCont
-         val isHardwareAccelerated = mRegularCodecs.codecInfos.any {
-             it.name.equals(codecName, ignoreCase = true) && it.isHardwareAccelerated
-         }
--        p?.resolve(if (isHardwareAccelerated) "software" else "hardware")
-+        // Upstream bug: the original resolved "software" when the codec IS
-+        // hardware-accelerated and vice versa, inverting every capability
-+        // probe (a SHIELD reported all-software). Branches corrected here.
-+        p?.resolve(if (isHardwareAccelerated) "hardware" else "software")
-     }
- 
+@@ -67,9 +68,46 @@ class VideoDecoderInfoModule(reactContext: ReactApplicationContext?) : ReactCont
      @ReactMethod
      fun isHEVCSupported(p: Promise) = isCodecSupported("video/hevc", 1920.0, 1080.0, p)
  
