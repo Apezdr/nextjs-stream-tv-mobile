@@ -47,8 +47,9 @@ jobs:
   version_code:
     name: Version code
     environment: production
+    # A job's env takes text only, and this input is true/false.
     env:
-      BUMP: ${{ inputs.bump_version_code }}
+      BUMP: "${{ inputs.bump_version_code ? 'true' : 'false' }}"
     steps:
       - uses: eas/checkout
       - name: Take the next versionCode

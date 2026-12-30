@@ -85,7 +85,10 @@ later before changing anything.
    security profile (any name), then open **App Submission API** on the same
    page, pick that profile and **Attach**.
 2. The profile's **Web Settings** tab has its client ID and client secret.
-3. The app's ID is on its page in the console (`amzn1.devportal.mobileapp…`).
+3. The app's ID: **My Apps**, the app, **View**, then **Policies and
+   Compliance** under **App Setup** in the sidebar; it is in the **Additional
+   information** section at the bottom (it looks like
+   `amzn1.devportal.mobileapp…`).
 
 Amazon's own page for this: <https://developer.amazon.com/docs/app-submission-api/auth.html>
 
@@ -151,11 +154,15 @@ the bundle in Amazon's console:
 
 ## Not proven yet
 
-Written and tested without store credentials, so these are still to be seen on
-the first runs:
+Written and tested without store credentials. One rehearsal has run on EAS
+(2026-12-29, build 1.1.1 (45), `dry_run=true`, no secrets stored yet): Google
+Play was skipped as it should be, and the Amazon job checked out the project,
+downloaded the bundle, found every tool it needs on EAS's machine and stopped
+at the missing signing key. Still to be seen on the first runs with the
+credentials in place:
 
-- The whole of a real run on EAS. The workflow files pass EAS's validation,
-  which checks their shape, not what the jobs do.
+- Everything after that point on EAS: signing with the real key, the upload to
+  Amazon, the Google Play job, the build-and-submit workflow as a whole.
 - Amazon's real answers. The Amazon script is tested against a stand-in built
   from Amazon's published endpoint list (`node --test
   scripts/release/amazon-submit.test.mjs`).

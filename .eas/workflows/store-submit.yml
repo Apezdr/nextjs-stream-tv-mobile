@@ -61,9 +61,11 @@ jobs:
     name: Google Play
     if: ${{ !inputs.dry_run }}
     environment: production
+    # A job's env takes text only: an input that is true/false or was left out
+    # has to be turned into text here, or EAS refuses the job before it starts.
     env:
       BUILD_ID: ${{ inputs.build_id }}
-      PLAY_TRACK: ${{ inputs.play_track }}
+      PLAY_TRACK: ${{ inputs.play_track || 'production' }}
     steps:
       - uses: eas/checkout
       - uses: eas/install_node_modules
@@ -79,8 +81,8 @@ jobs:
     name: Amazon Appstore
     environment: production
     env:
-      DRY_RUN: ${{ inputs.dry_run }}
-      RELEASE_NOTES: ${{ inputs.release_notes }}
+      DRY_RUN: "${{ inputs.dry_run ? 'true' : 'false' }}"
+      RELEASE_NOTES: ${{ inputs.release_notes || '' }}
     steps:
       - uses: eas/checkout
       - uses: eas/download_build
