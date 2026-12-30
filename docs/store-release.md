@@ -63,6 +63,9 @@ Pass them with `-F`, for example
 Three things, each of which only the account owner can do. Until all three are
 done the matching job fails at its first step and says what is missing.
 
+All three were done for this project on 2026-12-29. The steps stay here for a
+key that is replaced or an account that changes.
+
 ### 1. Google Play: a service account key on EAS
 
 1. Make a service account and a JSON key for it, enable the Google Play
@@ -156,8 +159,8 @@ the bundle in Amazon's console:
 ## What the rehearsals showed (2026-12-29)
 
 With the credentials stored, build 1.1.1 (45) was rehearsed against Amazon's
-real API three times. Each run opened a draft and deleted it; nothing was
-submitted to either store.
+real API five times. Each run opened a draft and deleted it; the rehearsals
+submitted nothing to either store.
 
 - **Signing on EAS works.** The APK made on EAS's machine carries the same
   signer as the bundle.
@@ -195,19 +198,36 @@ Amazon. It does everything else and stops:
 
 Then, in the Amazon developer console: open the app's upcoming version, answer
 **Allow Amazon to apply DRM?** under App File(s), and press **Submit for
-Review**. If the console does not allow that on a draft the API made (not yet
-tried), discard the upcoming version there and upload the APK by hand.
+Review**. The console allows both on a draft the API made: 1.1.1 (45) was
+finished this way (next section).
 
 Once that version is live, the live file is an APK. A replace keeps its device
 targeting and its DRM choice (Amazon's documentation says so; not yet seen
-here), so later runs submit by themselves. A dry run in the bundle state does
-steps 1 to 3 and deletes the draft.
+here), so later runs submit by themselves. Until it is live, Amazon still
+holds the bundle as the live file. A dry run in the bundle state does steps 1
+to 3 and deletes the draft.
+
+## The first real run (2026-12-29)
+
+Build 1.1.1 (45) was submitted with
+`-F play_track=beta -F release_notes="…"` (five lines of notes).
+
+- **Google Play: submitted by the job, on its first run.** Google accepted the
+  service account, and the build went up as a full release on Open testing
+  (the log reads `Release track: beta`, `Release status: COMPLETED`).
+- **Amazon: the job prepared the draft and stopped, as the section above
+  describes.** The bundle came out, the APK went in with the bundle's devices,
+  Amazon held the release notes as sent, and the missing DRM choice was
+  validation's one objection. The draft was then finished in the console (the
+  DRM question answered, Submit for Review pressed) and went to Amazon's
+  review.
+- **The run shows as failed**, because the Amazon job ends that way when it
+  leaves a draft. For this one version that is the expected result.
 
 ## Not proven yet
 
-- The Google Play job, and whether Google accepts the service account. A dry
-  run skips Google Play, so the first real submission is its first run.
-- A replace on a live version that is an APK, and a commit.
+- A replace on a live version that is an APK, and a commit to Amazon. The
+  first release after 1.1.1 (45) is live on Amazon is the first test of both.
 - The build-and-submit workflow (`store-release.yml`) as a whole.
 - The Amazon script's other paths are tested against a stand-in built from
   Amazon's published endpoint list and corrected to what the rehearsals showed
