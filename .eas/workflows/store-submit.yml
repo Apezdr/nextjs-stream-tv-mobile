@@ -30,12 +30,12 @@ on:
           - beta
           - alpha
           - internal
-        default: production
-        description: "Google Play track"
+        default: beta
+        description: "Google Play track: beta is Open testing, alpha Closed testing, internal Internal testing"
       release_notes:
         type: string
         required: false
-        description: "Release notes for the Amazon listing (left as they are when empty)"
+        description: "Release notes for the Amazon listing (Amazon needs them for every version; only a dry run may leave them out)"
   workflow_call:
     inputs:
       build_id:
@@ -51,7 +51,7 @@ on:
           - beta
           - alpha
           - internal
-        default: production
+        default: beta
       release_notes:
         type: string
         required: false
@@ -65,7 +65,7 @@ jobs:
     # has to be turned into text here, or EAS refuses the job before it starts.
     env:
       BUILD_ID: ${{ inputs.build_id }}
-      PLAY_TRACK: ${{ inputs.play_track || 'production' }}
+      PLAY_TRACK: ${{ inputs.play_track || 'beta' }}
     steps:
       - uses: eas/checkout
       - uses: eas/install_node_modules

@@ -6,12 +6,15 @@
  *
  * Amazon's App Submission API works on an "edit": a draft of the next version,
  * started as a copy of the live one. This script opens an edit, replaces the APK
- * in it (a replace keeps the APK's device targeting), sets the release notes if
- * it was given any, has Amazon validate the edit, and commits it. Committing is
+ * in it (a replace keeps the APK's device targeting and its DRM choice), sets
+ * the release notes, has Amazon validate the edit, and commits it. Committing is
  * the submission: Amazon reviews the version and publishes it.
  *
+ * Release notes are needed for every version: an edit starts with none, and
+ * Amazon's validation refuses a version without them.
+ *
  * A dry run does everything except the commit, then deletes the edit, which
- * leaves the app as it was.
+ * leaves the app as it was. Without notes of its own it writes a placeholder.
  *
  * Two rules it keeps:
  *  - It never changes an edit it did not open. An upcoming version started in
@@ -21,6 +24,15 @@
  *
  * The API takes APKs only, not app bundles, and the app's first version has to
  * have been published from the console.
+ *
+ * A live version that was uploaded as a bundle (rehearsed 2026-12-29): Amazon
+ * refuses to replace that file (error_invalid_asset_id). The script then takes
+ * the bundle out of the edit, uploads the APK as a new file and sees that it is
+ * offered to the devices the bundle was. A new file has no DRM choice, and the
+ * API has no call that sets one, so that edit cannot be submitted from here:
+ * the script leaves it as a draft, says so and exits 1, and the DRM choice and
+ * "Submit for Review" are done in the developer console. Once a version is live
+ * as an APK, a replace keeps its DRM choice and none of this happens again.
  *
  * Reference: https://developer.amazon.com/docs/app-submission-api/overview.html
  * Endpoints: https://amzndevresources.com/appsubapi/swagger-en/index.html
@@ -46,6 +58,9 @@ const MAX_APK_BYTES = 300 * 1024 * 1024;
 // How long a connection may sit silent. Amazon answers an upload only after it
 // has taken the file in.
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+// What a dry run writes when it was given no release notes. It goes with the
+// edit when the dry run deletes it.
+const REHEARSAL_NOTES = "Rehearsal only. This draft is deleted.";
 
 /** One HTTP request. Resolves for every status; rejects only when no answer came. */
 function send({ method, url, headers = {}, body, file }) {
@@ -100,12 +115,59 @@ function parseJson(text) {
   }
 }
 
+/**
+ * Where the devices `got` is offered to differ from `wanted` (two answers of
+ * the targeting call). A device only `got` lists is not a difference.
+ */
+export function targetingDifferences(wanted, got) {
+  const differences = [];
+  for (const group of ["amazonDevices", "nonAmazonDevices"]) {
+    const now = new Map(
+      (got?.[group] ?? []).map((device) => [device.id, device]),
+    );
+    for (const device of wanted?.[group] ?? []) {
+      const status = now.get(device.id)?.status ?? "not listed";
+      if (status !== device.status)
+        differences.push(`${device.name}: was ${device.status}, is ${status}`);
+    }
+  }
+  if (
+    wanted?.otherAndroidDevices !== undefined &&
+    wanted.otherAndroidDevices !== got?.otherAndroidDevices
+  ) {
+    differences.push(
+      `other Android devices: was ${wanted.otherAndroidDevices}, is ${got?.otherAndroidDevices}`,
+    );
+  }
+  return differences;
+}
+
+/** `got` with every device's choice set to the one `wanted` has for it. */
+function withChoicesOf(wanted, got) {
+  const result = structuredClone(got ?? {});
+  for (const group of ["amazonDevices", "nonAmazonDevices"]) {
+    const choice = new Map(
+      (wanted?.[group] ?? []).map((device) => [device.id, device.status]),
+    );
+    for (const device of result[group] ?? []) {
+      if (choice.has(device.id)) device.status = choice.get(device.id);
+    }
+  }
+  if (wanted?.otherAndroidDevices !== undefined)
+    result.otherAndroidDevices = wanted.otherAndroidDevices;
+  return result;
+}
+
 class AmazonError extends Error {
   constructor(what, response) {
     super(
       `${what} answered ${response.status}: ${response.text.slice(0, 2000) || "(no body)"}`,
     );
     this.status = response.status;
+    /** Amazon's own names for what is wrong, e.g. error_invalid_asset_id. */
+    this.codes = (parseJson(response.text)?.errors ?? [])
+      .map((error) => error?.errorCode)
+      .filter(Boolean);
   }
 }
 
@@ -141,13 +203,15 @@ async function fetchToken({ tokenUrl, clientId, clientSecret }) {
  * @param {string} options.clientId
  * @param {string} options.clientSecret
  * @param {boolean} [options.dryRun]
- * @param {string} [options.notes] release notes for every language the listing has
+ * @param {string} [options.notes] release notes for every language the listing has; needed unless dryRun
  * @param {number} [options.versionCode] the APK's versionCode, to refuse one Amazon already has
  * @param {string} [options.apkId] which APK to replace when the app has more than one
  * @param {string} [options.apiBase]
  * @param {string} [options.tokenUrl]
  * @param {(line: string) => void} [options.log]
- * @returns {Promise<{ editId: string, committed: boolean, status?: string }>}
+ * @returns {Promise<{ editId: string, committed: boolean, status?: string, needsConsole?: boolean }>}
+ *   `needsConsole`: the edit is complete except for the DRM choice, which only the console sets.
+ *   In a real run the edit is then left as a draft; in a dry run it is deleted like any other.
  */
 export async function submitToAmazon({
   apkPath,
@@ -167,6 +231,13 @@ export async function submitToAmazon({
   if (apkBytes > MAX_APK_BYTES) {
     throw new Error(
       `${basename(apkPath)} is ${(apkBytes / 1048576).toFixed(0)} MB. Over 300 MB Amazon wants its large-file upload, which this script does not do.`,
+    );
+  }
+
+  if (!notes && !dryRun) {
+    throw new Error(
+      "Amazon wants release notes on every version, and none were given. " +
+        "Pass them as the workflow's release_notes input (RELEASE_NOTES, or --notes).",
     );
   }
 
@@ -199,9 +270,60 @@ export async function submitToAmazon({
     };
   }
 
+  /**
+   * For a live file that is an app bundle, which Amazon will not replace: takes
+   * it out of the edit, uploads the APK as a new file and sees that the APK is
+   * offered to the devices the bundle was. Returns the new file's id.
+   */
+  async function putApkInPlaceOfBundle(edit, bundle, upload) {
+    const wanted = (await call("GET", `${edit}/apks/${bundle.id}/targeting`))
+      .json;
+    const current = await call("GET", `${edit}/apks/${bundle.id}`);
+    await call("DELETE", `${edit}/apks/${bundle.id}`, {
+      headers: { "If-Match": current.etag },
+      ok: [204, 200],
+    });
+    const uploaded = await call("POST", `${edit}/apks/upload`, upload);
+    const apkId =
+      uploaded.json?.id ??
+      ((await call("GET", `${edit}/apks`)).json ?? [])[0]?.id;
+    if (!apkId)
+      throw new Error("Amazon took the APK and lists no file for it.");
+    log(
+      `amazon: uploaded the APK as a new file (versionCode ${uploaded.json?.versionCode ?? "not reported"})`,
+    );
+
+    let now = await call("GET", `${edit}/apks/${apkId}/targeting`);
+    let differences = targetingDifferences(wanted, now.json);
+    if (differences.length > 0) {
+      log(
+        `amazon: the new file's devices differ from the bundle's (${differences.join("; ")}). Setting them to the bundle's.`,
+      );
+      await call("PUT", `${edit}/apks/${apkId}/targeting`, {
+        headers: { "If-Match": now.etag },
+        json: withChoicesOf(wanted, now.json),
+      });
+      now = await call("GET", `${edit}/apks/${apkId}/targeting`);
+      differences = targetingDifferences(wanted, now.json);
+      if (differences.length > 0) {
+        throw new Error(
+          `The APK cannot be offered to the devices the bundle was: ${differences.join("; ")}.`,
+        );
+      }
+    }
+    log("amazon: the APK is offered to the same devices as the bundle was");
+    return apkId;
+  }
+
   log(
     `amazon: ${dryRun ? "DRY RUN, nothing will be submitted. " : ""}APK ${basename(apkPath)}, ${(apkBytes / 1048576).toFixed(1)} MB`,
   );
+
+  if (!notes) {
+    log(
+      "amazon: no release notes were given. The dry run writes a placeholder, which goes when the edit is deleted.",
+    );
+  }
 
   // An edit already there was started by someone else, in the console or by a
   // run that is still going. Amazon's own advice is not to work on one edit
@@ -277,21 +399,42 @@ export async function submitToAmazon({
       );
     }
 
-    const before = await call("GET", `${edit}/apks/${target.id}`);
-    const replaced = await call("PUT", `${edit}/apks/${target.id}/replace`, {
+    const upload = {
       headers: {
         "Content-Type": APK_CONTENT_TYPE,
-        "If-Match": before.etag,
         fileName: basename(apkPath),
       },
       file: apkPath,
-    });
-    const liveApkId = replaced.json?.id ?? target.id;
-    log(
-      `amazon: replaced the APK (versionCode ${replaced.json?.versionCode ?? "not reported"})`,
-    );
+    };
+    const before = await call("GET", `${edit}/apks/${target.id}`);
+    let liveApkId;
+    // Set when the live file was an app bundle and the APK went in as a new
+    // file: that file has no DRM choice yet.
+    let tookOverFromBundle = false;
+    try {
+      const replaced = await call("PUT", `${edit}/apks/${target.id}/replace`, {
+        ...upload,
+        headers: { ...upload.headers, "If-Match": before.etag },
+      });
+      liveApkId = replaced.json?.id ?? target.id;
+      log(
+        `amazon: replaced the APK (versionCode ${replaced.json?.versionCode ?? "not reported"})`,
+      );
+    } catch (error) {
+      if (
+        !(error instanceof AmazonError) ||
+        !error.codes.includes("error_invalid_asset_id")
+      )
+        throw error;
+      log(
+        `amazon: Amazon will not replace "${target.name ?? target.id}" (error_invalid_asset_id): the live version was uploaded as an app bundle. ` +
+          "Taking it out of the edit and putting the APK in its place.",
+      );
+      liveApkId = await putApkInPlaceOfBundle(edit, target, upload);
+      tookOverFromBundle = true;
+    }
 
-    // What the replace kept. Read for the log only: a device Amazon no longer
+    // Where the app is offered now. Read for the log only: a device Amazon no longer
     // offers the app to shows here, with its reason.
     const targeting = await call(
       "GET",
@@ -317,31 +460,53 @@ export async function submitToAmazon({
     );
     for (const language of languages) {
       const listing = await call("GET", `${edit}/listings/${language}`);
-      if (notes) {
-        await call("PUT", `${edit}/listings/${language}`, {
-          headers: { "If-Match": listing.etag },
-          json: { ...listing.json, recentChanges: notes },
-        });
-        log(`amazon: release notes set for ${language}`);
-      } else {
-        const kept = (listing.json?.recentChanges ?? "")
-          .replace(/\s+/g, " ")
-          .trim();
-        log(
-          `amazon: release notes for ${language} left as they are: ${kept ? `"${kept.slice(0, 120)}"` : "(none)"}`,
-        );
-      }
+      await call("PUT", `${edit}/listings/${language}`, {
+        headers: { "If-Match": listing.etag },
+        json: { ...listing.json, recentChanges: notes ?? REHEARSAL_NOTES },
+      });
+      log(`amazon: release notes set for ${language}`);
     }
 
-    await call("POST", `${edit}/validate`);
-    log("amazon: Amazon's validation passed");
+    // The one thing validation may say that does not end the run: a file that
+    // took a bundle's place has no DRM choice, and only the console sets one.
+    let needsConsole = false;
+    try {
+      await call("POST", `${edit}/validate`);
+      log("amazon: Amazon's validation passed");
+    } catch (error) {
+      const onlyDrm =
+        tookOverFromBundle &&
+        error instanceof AmazonError &&
+        error.codes.length === 1 &&
+        error.codes[0] === "error_apk_drm_value_missing";
+      if (!onlyDrm) throw error;
+      needsConsole = true;
+      log(
+        "amazon: Amazon's validation has one objection: the new file has no DRM choice (error_apk_drm_value_missing). Only the developer console can set it.",
+      );
+    }
 
     if (dryRun) {
       await deleteEdit();
       log(
-        "amazon: dry run finished. The edit is deleted and the app is as it was.",
+        needsConsole
+          ? "amazon: dry run finished. A real run stops here and leaves the draft for the DRM choice and Submit for Review in the console. The edit is deleted and the app is as it was."
+          : "amazon: dry run finished. The edit is deleted and the app is as it was.",
       );
-      return { editId, committed: false };
+      return {
+        editId,
+        committed: false,
+        ...(needsConsole ? { needsConsole: true } : {}),
+      };
+    }
+
+    if (needsConsole) {
+      log(
+        `amazon: NOT SUBMITTED. The new version is waiting as a draft (edit ${editId}). ` +
+          'In the Amazon developer console open the app\'s upcoming version, answer "Allow Amazon to apply DRM?" under App File(s), and press Submit for Review. ' +
+          "Later versions will not need this.",
+      );
+      return { editId, committed: false, needsConsole: true };
     }
 
     const ready = await call("GET", edit);
@@ -412,12 +577,13 @@ async function main() {
     : {};
   const versionCode = Number(values["version-code"] ?? meta.versionCode);
 
-  await submitToAmazon({
+  const dryRun = values["dry-run"] || process.env.DRY_RUN === "true";
+  const result = await submitToAmazon({
     apkPath: values.apk,
     appId: process.env.AMAZON_APP_ID,
     clientId: process.env.AMAZON_CLIENT_ID,
     clientSecret: process.env.AMAZON_CLIENT_SECRET,
-    dryRun: values["dry-run"] || process.env.DRY_RUN === "true",
+    dryRun,
     notes:
       (values.notes ?? process.env.RELEASE_NOTES ?? "").trim() || undefined,
     versionCode:
@@ -426,6 +592,13 @@ async function main() {
     apiBase: process.env.AMAZON_API_BASE || undefined,
     tokenUrl: process.env.AMAZON_TOKEN_URL || undefined,
   });
+  if (result.needsConsole && !dryRun) {
+    // The version is not submitted, so the job must not read as a submission.
+    console.error(
+      "amazon: one step is left for you in the developer console (see the line above). Exiting 1: nothing is submitted yet.",
+    );
+    process.exit(1);
+  }
 }
 
 if (

@@ -38,7 +38,7 @@ The versionCode needs no attention: the workflow takes the next one.
 
 | Job | What it does |
 | --- | --- |
-| Google Play | `eas submit` with the service account key stored on EAS. A full release on the chosen track (default `production`): Google reviews it and publishes it. |
+| Google Play | `eas submit` with the service account key stored on EAS. A full release on the chosen track. The default is `beta`, the Play Console's **Open testing**: Google reviews it and gives it to the testers. Moving it on to production is done in the Play Console. |
 | Amazon Appstore | Downloads the bundle, makes an APK from it (`aab-to-amazon-apk.sh`), and puts it in as the next version through Amazon's App Submission API (`amazon-submit.mjs`): replace the APK, validate, commit. Amazon reviews it and publishes it. |
 
 One job failing does not stop the other. When a run is retried, a store that
@@ -51,8 +51,8 @@ is the right answer.
 | --- | --- | --- |
 | `build_id` | (required, submit only) | The EAS build to submit. |
 | `dry_run` | `false` | Rehearse Amazon: upload, validate, then delete the draft so Amazon is as it was. Google Play is skipped (EAS Submit has no rehearsal). |
-| `play_track` | `production` | `production`, `beta`, `alpha` or `internal`. |
-| `release_notes` | empty | Written to the Amazon listing's release notes, every language. Empty leaves the notes of the last version in place. Google Play's notes are not set by EAS Submit; add them in the Play Console if wanted. |
+| `play_track` | `beta` | The Play track, by the names Google's API uses: `beta` is **Open testing**, `alpha` **Closed testing**, `internal` **Internal testing**, `production` production. |
+| `release_notes` | empty | Needed for a real run. Amazon starts every new version with no release notes and refuses to validate one without them; these are written to every language of the Amazon listing. A dry run given none writes a placeholder into the draft it deletes. Google Play's notes are not set by EAS Submit; add them in the Play Console if wanted. |
 | `bump_version_code` | `true` (release only) | `false` keeps the versionCode EAS holds, for when it was set by hand. |
 
 Pass them with `-F`, for example
@@ -149,29 +149,69 @@ the bundle in Amazon's console:
 - **Amazon: one upcoming version at a time, and never someone else's.** If the
   console already shows an upcoming version, the Amazon job stops without
   changing it. If the job fails after starting a draft, it deletes that draft.
+  The one draft it leaves on purpose is the first APK version's (below).
 - **Secrets stay on EAS.** The jobs read them from the project's production
   environment variables and the project's credentials.
 
+## What the rehearsals showed (2026-12-29)
+
+With the credentials stored, build 1.1.1 (45) was rehearsed against Amazon's
+real API three times. Each run opened a draft and deleted it; nothing was
+submitted to either store.
+
+- **Signing on EAS works.** The APK made on EAS's machine carries the same
+  signer as the bundle.
+- **Amazon's token, draft, file list, device targeting and release notes all
+  answer as the script expects.**
+- **A new draft has no release notes**, and validation refuses it without them.
+  Hence `release_notes` on every real run.
+- **The live Amazon version is an app bundle, and the API cannot take over from
+  one.** Amazon lists the bundle as the version's one file and refuses to
+  replace it (`error_invalid_asset_id`). Taking the bundle out of the draft and
+  uploading the APK does work, and the APK is offered to exactly the devices the
+  bundle was. Validation then has one objection left:
+  `error_apk_drm_value_missing`. The DRM choice ("Allow Amazon to apply DRM?")
+  belongs to the file, a newly uploaded file has none, and the API has no
+  published call that sets it: Amazon's pages name an `apkInjectionChoice`
+  resource and the API description defines its fields, but 41 likely addresses
+  for it were all refused as unknown.
+
+So **one version needs a visit to the console**: see the next section.
+
+## Amazon: the first version that goes up as an APK
+
+While the live Amazon version is an app bundle, a real run cannot submit to
+Amazon. It does everything else and stops:
+
+1. Amazon refuses the replace. The job takes the bundle out of the draft and
+   uploads the APK as a new file.
+2. It checks that the APK is offered to the devices the bundle was, and sets
+   any that differ. If one cannot be set, it deletes the draft and fails.
+3. It writes the release notes and has Amazon validate. The one objection it
+   accepts is the missing DRM choice; anything else deletes the draft and
+   fails.
+4. It **leaves the draft**, prints `NOT SUBMITTED` with what is left to do, and
+   the job ends as failed so that it cannot be read as a submission.
+
+Then, in the Amazon developer console: open the app's upcoming version, answer
+**Allow Amazon to apply DRM?** under App File(s), and press **Submit for
+Review**. If the console does not allow that on a draft the API made (not yet
+tried), discard the upcoming version there and upload the APK by hand.
+
+Once that version is live, the live file is an APK. A replace keeps its device
+targeting and its DRM choice (Amazon's documentation says so; not yet seen
+here), so later runs submit by themselves. A dry run in the bundle state does
+steps 1 to 3 and deletes the draft.
+
 ## Not proven yet
 
-Written and tested without store credentials. One rehearsal has run on EAS
-(2026-12-29, build 1.1.1 (45), `dry_run=true`, no secrets stored yet): Google
-Play was skipped as it should be, and the Amazon job checked out the project,
-downloaded the bundle, found every tool it needs on EAS's machine and stopped
-at the missing signing key. Still to be seen on the first runs with the
-credentials in place:
-
-- Everything after that point on EAS: signing with the real key, the upload to
-  Amazon, the Google Play job, the build-and-submit workflow as a whole.
-- Amazon's real answers. The Amazon script is tested against a stand-in built
-  from Amazon's published endpoint list (`node --test
-  scripts/release/amazon-submit.test.mjs`).
-- **Whether Amazon lets the API replace a version that was uploaded as a
-  bundle.** The API lists a version's APKs and replaces one. If the live
-  version went up as an `.aab` and Amazon lists no APK for it, the job stops
-  and says so; the next version then has to be uploaded to the console as an
-  APK once (the rehearsal's APK is the one to use), after which the API can
-  take over.
+- The Google Play job, and whether Google accepts the service account. A dry
+  run skips Google Play, so the first real submission is its first run.
+- A replace on a live version that is an APK, and a commit.
+- The build-and-submit workflow (`store-release.yml`) as a whole.
+- The Amazon script's other paths are tested against a stand-in built from
+  Amazon's published endpoint list and corrected to what the rehearsals showed
+  (`node --test scripts/release/amazon-submit.test.mjs`).
 - The versionCode step. It makes the two requests EAS CLI makes for
   `autoIncrement`; they are not a documented API. If it fails, set the number
   with `eas build:version:set -p android -e production_tv` and run with

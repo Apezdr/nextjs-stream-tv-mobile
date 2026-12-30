@@ -18,7 +18,9 @@
  * this file.
  *
  * Environment:
- *   PLAY_TRACK           production | beta | alpha | internal   (default production)
+ *   PLAY_TRACK           production | beta | alpha | internal   (default beta)
+ *                        beta is the Play Console's Open testing, alpha its Closed
+ *                        testing, internal its Internal testing
  *   PLAY_RELEASE_STATUS  completed | draft                      (default completed)
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -33,7 +35,7 @@ if (!process.env.CI) {
   process.exit(1);
 }
 
-const track = process.env.PLAY_TRACK || "production";
+const track = process.env.PLAY_TRACK || "beta";
 const releaseStatus = process.env.PLAY_RELEASE_STATUS || "completed";
 if (!TRACKS.includes(track)) {
   console.error(

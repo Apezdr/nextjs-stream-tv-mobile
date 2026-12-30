@@ -32,12 +32,12 @@ on:
           - beta
           - alpha
           - internal
-        default: production
-        description: "Google Play track"
+        default: beta
+        description: "Google Play track: beta is Open testing, alpha Closed testing, internal Internal testing"
       release_notes:
         type: string
         required: false
-        description: "Release notes for the Amazon listing (left as they are when empty)"
+        description: "Release notes for the Amazon listing (Amazon needs them for every version; only a dry run may leave them out)"
       bump_version_code:
         type: boolean
         default: true

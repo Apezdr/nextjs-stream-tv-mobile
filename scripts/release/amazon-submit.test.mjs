@@ -3,9 +3,12 @@
  *
  *   node --test scripts/release/amazon-submit.test.mjs
  *
- * The stand-in follows Amazon's published endpoint list. It checks what the
- * real service checks (the bearer token, If-Match on every change) and records
- * every request, so each test can say exactly what was and was not sent.
+ * The stand-in follows Amazon's published endpoint list, and answers as the
+ * real service did in the rehearsals of 2026-12-29 where those showed more (a
+ * live file that is an app bundle, a new file's missing DRM choice, an edit's
+ * empty release notes). It checks what the real service checks (the bearer
+ * token, If-Match on every change) and records every request, so each test can
+ * say exactly what was and was not sent.
  *
  * AMAZON_TEST_APK=<file> sends that file in place of the few bytes used by
  * default, to see a real APK's size go through.
@@ -19,7 +22,7 @@ import { basename, join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { submitToAmazon } from "./amazon-submit.mjs";
+import { submitToAmazon, targetingDifferences } from "./amazon-submit.mjs";
 
 const APP = "amzn1.devportal.mobileapp.test";
 const SCRIPT = fileURLToPath(new URL("./amazon-submit.mjs", import.meta.url));
@@ -44,14 +47,27 @@ function freshState(overrides = {}) {
       "en-US": {
         language: "en-US",
         title: "Stream TV",
-        recentChanges: "Old notes",
+        // A new edit starts with no release notes (seen on Amazon, 2026-12-29).
+        recentChanges: "",
       },
     },
     uploaded: null,
+    // Device choices by file id; a file without an entry gets DEVICES.
+    targeting: {},
     etag: 0,
     ...overrides,
   };
 }
+
+const DEVICES = {
+  amazonDevices: [
+    { id: "d1", name: "Fire TV Stick 4K", status: "TARGETING", reason: {} },
+    { id: "d2", name: "Fire HD 10", status: "TARGETING", reason: {} },
+    { id: "d3", name: "Windows 11", status: "NOT_TARGETING", reason: {} },
+  ],
+  nonAmazonDevices: [],
+  otherAndroidDevices: "NOT_TARGETING",
+};
 
 function handle(request, body, respond) {
   const url = new URL(request.url, "http://stand-in");
@@ -113,21 +129,68 @@ function handle(request, body, respond) {
     return respond(200, state.apks);
   if (inEdit === "/binaries/published")
     return respond(200, { binaries: [{ displayName: "stream-tv-1.1.0.aab" }] });
+  if (inEdit === "/apks/upload" && request.method === "POST") {
+    const added = {
+      id: "apk-new",
+      name: "APK1",
+      versionCode: 45,
+      // Not part of Amazon's answer: a newly uploaded file has no DRM choice.
+      drmMissing: true,
+    };
+    state.apks.push(added);
+    state.uploaded = body;
+    state.etag += 1;
+    return respond(200, {
+      id: added.id,
+      name: added.name,
+      versionCode: added.versionCode,
+    });
+  }
   const apk = inEdit.match(/^\/apks\/([^/]+)(\/replace|\/targeting)?$/);
   if (apk) {
     const found = state.apks.find((candidate) => candidate.id === apk[1]);
     if (!found) return respond(404, { message: "no such apk" });
     if (!apk[2] && request.method === "GET") return respond(200, found, etag());
-    if (apk[2] === "/targeting") {
-      return respond(200, {
-        amazonDevices: [
-          { id: "d1", name: "Fire TV Stick 4K", status: "TARGETING" },
-          { id: "d2", name: "Fire HD 10", status: "TARGETING" },
-        ],
-      });
+    if (!apk[2] && request.method === "DELETE") {
+      if (!needsMatch()) return respond(412, { message: "etag" });
+      state.apks = state.apks.filter((candidate) => candidate !== found);
+      state.etag += 1;
+      return respond(204, null);
+    }
+    if (apk[2] === "/targeting" && request.method === "GET")
+      return respond(200, state.targeting[found.id] ?? DEVICES, etag());
+    if (apk[2] === "/targeting" && request.method === "PUT") {
+      if (!needsMatch()) return respond(412, { message: "etag" });
+      const asked = JSON.parse(body.toString());
+      // A device Amazon has disabled for a file stays disabled, whatever is asked.
+      const held = state.targeting[found.id] ?? DEVICES;
+      state.targeting[found.id] = {
+        ...asked,
+        amazonDevices: asked.amazonDevices.map((device) =>
+          held.amazonDevices.find((mine) => mine.id === device.id)?.status ===
+          "DISABLED"
+            ? { ...device, status: "DISABLED" }
+            : device,
+        ),
+      };
+      state.etag += 1;
+      return respond(200, state.targeting[found.id], etag());
     }
     if (apk[2] === "/replace" && request.method === "PUT") {
-      if (!needsMatch()) return respond(412, { message: "etag" });
+      // Amazon's answer for a live file that was uploaded as an app bundle.
+      if (state.liveFileIsBundle)
+        return respond(400, {
+          httpCode: 400,
+          message: "Bad Request",
+          errors: [
+            {
+              errorCode: "error_invalid_asset_id",
+              errorMessage: "Invalid asset id.",
+            },
+          ],
+        });
+      if (!needsMatch() || state.staleReplace)
+        return respond(412, { message: "etag" });
       state.uploaded = body;
       state.etag += 1;
       found.versionCode = 45;
@@ -146,9 +209,28 @@ function handle(request, body, respond) {
     return respond(200, state.listings[listing[1]], etag());
   }
   if (inEdit === "/validate" && request.method === "POST") {
-    return state.validateStatus === 200
-      ? respond(200, edit, etag())
-      : respond(403, { errors: [{ errorMessage: "Screenshots missing" }] });
+    if (state.validateStatus !== 200)
+      return respond(403, {
+        errors: [{ errorMessage: "Screenshots missing" }],
+      });
+    const errors = [];
+    if (state.apks.some((candidate) => candidate.drmMissing))
+      errors.push({
+        errorCode: "error_apk_drm_value_missing",
+        errorMessage: "error_apk_drm_value_missing",
+      });
+    const bare = Object.keys(state.listings).find(
+      (language) => !state.listings[language].recentChanges,
+    );
+    if (bare)
+      errors.push({
+        errorCode: "error_release_notes_incomplete",
+        errorMessage: `Recent changes are missing for language ${bare} in this edit.`,
+      });
+    if (state.extraValidationError) errors.push(state.extraValidationError);
+    return errors.length > 0
+      ? respond(403, { httpCode: 403, message: "Forbidden", errors })
+      : respond(200, edit, etag());
   }
   if (inEdit === "/commit" && request.method === "POST" && state.dropCommit) {
     // The service takes the submission, and the connection dies before its
@@ -204,6 +286,7 @@ const run = (options = {}) =>
     clientId: "id",
     clientSecret: "secret",
     versionCode: 45,
+    notes: "What changed",
     apiBase: base,
     tokenUrl: `${base}/token`,
     log: () => {},
@@ -232,8 +315,120 @@ test("a submission replaces the APK, validates and commits", async () => {
   assert.equal(replace.headers["content-length"], String(APK_BYTES.length));
   assert.equal(replace.headers.filename, basename(apkPath));
   assert.equal(sent("POST", "/validate").length, 1);
-  // Nothing asked for new notes, so the listing is read and not written.
-  assert.equal(sent("PUT", "/listings/en-US").length, 0);
+  // A new edit has no release notes; the ones given go to the listing.
+  assert.equal(sent("PUT", "/listings/en-US").length, 1);
+  assert.equal(state.listings["en-US"].recentChanges, "What changed");
+});
+
+test("a submission without release notes stops before anything is sent", async () => {
+  await assert.rejects(run({ notes: undefined }), /wants release notes/);
+  assert.equal(state.requests.length, 0);
+});
+
+/** The live version as Amazon lists one that was uploaded as an app bundle. */
+function liveBundle() {
+  state.liveFileIsBundle = true;
+  state.apks = [{ id: "bundle-1", name: "AAB3", versionCode: 44 }];
+}
+
+test("a live bundle: the APK takes its place and the draft is left for the console", async () => {
+  liveBundle();
+  const lines = [];
+  const result = await run({ log: (line) => lines.push(line) });
+  assert.deepEqual(result, {
+    editId: "edit-1",
+    committed: false,
+    needsConsole: true,
+  });
+  // The bundle is out, the APK is in, the notes are set.
+  assert.equal(sent("DELETE", "/apks/bundle-1").length, 1);
+  assert.deepEqual(
+    state.apks.map((apk) => apk.id),
+    ["apk-new"],
+  );
+  assert.ok(state.uploaded.equals(APK_BYTES));
+  assert.equal(state.listings["en-US"].recentChanges, "What changed");
+  // Its devices were the bundle's already: nothing to set.
+  assert.equal(sent("PUT", "/targeting").length, 0);
+  // Nothing is submitted, and the draft is still there for the console.
+  assert.equal(sent("POST", "/commit").length, 0);
+  assert.equal(state.committed, false);
+  assert.equal(state.deleted, false);
+  assert.deepEqual(state.openEdit, { id: "edit-1", status: "IN_PROGRESS" });
+  assert.match(
+    lines.at(-1),
+    /NOT SUBMITTED.*Allow Amazon to apply DRM.*Submit for Review/,
+  );
+});
+
+test("a live bundle, dry run: the same steps, then the draft is deleted", async () => {
+  liveBundle();
+  const result = await run({ dryRun: true });
+  assert.deepEqual(result, {
+    editId: "edit-1",
+    committed: false,
+    needsConsole: true,
+  });
+  assert.equal(sent("DELETE", "/apks/bundle-1").length, 1);
+  assert.equal(sent("POST", "/apks/upload").length, 1);
+  assert.equal(state.deleted, true);
+  assert.equal(state.openEdit, null);
+});
+
+test("a live bundle: devices the new file gets wrong are set to the bundle's", async () => {
+  liveBundle();
+  // Amazon offers the new file to Windows 11, which the bundle was not.
+  state.targeting["apk-new"] = {
+    ...DEVICES,
+    amazonDevices: DEVICES.amazonDevices.map((device) =>
+      device.id === "d3" ? { ...device, status: "TARGETING" } : device,
+    ),
+  };
+  const result = await run();
+  assert.equal(result.needsConsole, true);
+  assert.equal(sent("PUT", "/apks/apk-new/targeting").length, 1);
+  assert.deepEqual(
+    targetingDifferences(DEVICES, state.targeting["apk-new"]),
+    [],
+  );
+  assert.equal(state.deleted, false);
+});
+
+test("a live bundle: a device the APK cannot be offered to stops the run", async () => {
+  liveBundle();
+  state.targeting["apk-new"] = {
+    ...DEVICES,
+    amazonDevices: DEVICES.amazonDevices.map((device) =>
+      device.id === "d2" ? { ...device, status: "DISABLED" } : device,
+    ),
+  };
+  await assert.rejects(
+    run(),
+    /cannot be offered to the devices the bundle was: Fire HD 10: was TARGETING, is DISABLED/,
+  );
+  assert.equal(state.committed, false);
+  assert.equal(state.deleted, true);
+});
+
+test("a live bundle: an objection beside the DRM choice deletes the draft", async () => {
+  liveBundle();
+  state.extraValidationError = {
+    errorCode: "error_screenshots_missing",
+    errorMessage: "Screenshots missing",
+  };
+  await assert.rejects(
+    run(),
+    /validate answered 403.*error_apk_drm_value_missing.*error_screenshots_missing/,
+  );
+  assert.equal(state.committed, false);
+  assert.equal(state.deleted, true);
+});
+
+test("a replace Amazon refuses for another reason is a failure like any other", async () => {
+  state.staleReplace = true;
+  await assert.rejects(run(), /replace answered 412/);
+  assert.equal(sent("POST", "/apks/upload").length, 0);
+  assert.equal(state.deleted, true);
 });
 
 test("release notes are written to every language of the listing", async () => {
@@ -256,8 +451,13 @@ test("release notes are written to every language of the listing", async () => {
 });
 
 test("a dry run uploads and validates, then deletes its edit and commits nothing", async () => {
-  const result = await run({ dryRun: true });
+  const result = await run({ dryRun: true, notes: undefined });
   assert.deepEqual(result, { editId: "edit-1", committed: false });
+  // No notes were given: the rehearsal borrows some, so validation can pass.
+  assert.match(
+    sent("PUT", "/listings/en-US")[0].body.toString(),
+    /Rehearsal only/,
+  );
   assert.ok(state.uploaded.equals(APK_BYTES));
   assert.equal(sent("POST", "/validate").length, 1);
   assert.equal(sent("POST", "/commit").length, 0);
@@ -388,15 +588,54 @@ test("as a command: DRY_RUN and RELEASE_NOTES come from the environment", async 
   assert.equal(state.deleted, true);
 });
 
-test("as a command: DRY_RUN=false submits, and empty notes leave the listing alone", async () => {
+test("as a command: DRY_RUN=false submits with its notes", async () => {
+  const result = await runScript(["--apk", apkPath, "--version-code", "45"], {
+    ...CREDENTIALS,
+    DRY_RUN: "false",
+    RELEASE_NOTES: "Notes from the workflow",
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(state.committed, true);
+  assert.equal(
+    state.listings["en-US"].recentChanges,
+    "Notes from the workflow",
+  );
+});
+
+test("as a command: DRY_RUN=false with empty notes exits 1 and sends nothing", async () => {
   const result = await runScript(["--apk", apkPath, "--version-code", "45"], {
     ...CREDENTIALS,
     DRY_RUN: "false",
     RELEASE_NOTES: "",
   });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /wants release notes/);
+  assert.equal(state.requests.length, 0);
+});
+
+test("as a command: a live bundle leaves the draft and exits 1 with what is left to do", async () => {
+  liveBundle();
+  const result = await runScript(["--apk", apkPath, "--version-code", "45"], {
+    ...CREDENTIALS,
+    DRY_RUN: "false",
+    RELEASE_NOTES: "Notes from the workflow",
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /NOT SUBMITTED/);
+  assert.match(result.stderr, /one step is left for you/);
+  assert.equal(state.committed, false);
+  assert.equal(state.deleted, false);
+});
+
+test("as a command: a live bundle in a dry run exits 0 and deletes the draft", async () => {
+  liveBundle();
+  const result = await runScript(["--apk", apkPath, "--version-code", "45"], {
+    ...CREDENTIALS,
+    DRY_RUN: "true",
+  });
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(state.committed, true);
-  assert.equal(sent("PUT", "/listings/en-US").length, 0);
+  assert.match(result.stdout, /A real run stops here and leaves the draft/);
+  assert.equal(state.deleted, true);
 });
 
 test("as a command: a missing variable is named and nothing is sent", async () => {
@@ -411,10 +650,10 @@ test("as a command: a missing variable is named and nothing is sent", async () =
 
 test("as a command: a failure exits 1 with the reason on stderr", async () => {
   state.apks[0].versionCode = 99;
-  const result = await runScript(
-    ["--apk", apkPath, "--version-code", "45"],
-    CREDENTIALS,
-  );
+  const result = await runScript(["--apk", apkPath, "--version-code", "45"], {
+    ...CREDENTIALS,
+    RELEASE_NOTES: "Notes from the workflow",
+  });
   assert.equal(result.code, 1);
   assert.match(result.stderr, /already has versionCode 99/);
   assert.equal(state.deleted, true);
