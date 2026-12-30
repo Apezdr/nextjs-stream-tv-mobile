@@ -1,8 +1,8 @@
 diff --git a/node_modules/expo-video/android/build.gradle b/node_modules/expo-video/android/build.gradle
-index 317a8be..c0c1602 100644
+index 317a8be..6b69f63 100644
 --- a/node_modules/expo-video/android/build.gradle
 +++ b/node_modules/expo-video/android/build.gradle
-@@ -18,7 +18,10 @@ dependencies {
+@@ -18,7 +18,14 @@ dependencies {
    implementation 'com.facebook.react:react-android'
  
    // Remember to keep this in sync with the version in `expo-audio`
@@ -10,7 +10,11 @@ index 317a8be..c0c1602 100644
 +  // 1.9.0 -> 1.11.0: picks up the codec fix for flushed codecs swallowing all
 +  // samples (our Shield DV wedge signature) and the load-control fallback to
 +  // byte-size limits under heap pressure.
-+  def androidxMedia3Version = "1.11.0"
++  // 1.11.0 -> 1.11.2: the audio sink's release count no longer sticks above
++  // zero once a released player's thread is gone (after that, one failed
++  // AudioTrack left a player buffering for good; androidx/media #3338), and a
++  // Matroska file with its Tracks after the clusters can be seeked (#3377).
++  def androidxMedia3Version = "1.11.2"
    implementation "androidx.media3:media3-session:${androidxMedia3Version}"
    implementation "androidx.media3:media3-exoplayer:${androidxMedia3Version}"
    implementation "androidx.media3:media3-exoplayer-dash:${androidxMedia3Version}"
