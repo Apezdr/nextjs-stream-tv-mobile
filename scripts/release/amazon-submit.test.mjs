@@ -205,6 +205,10 @@ function handle(request, body, respond) {
   if (listing && request.method === "PUT") {
     if (!needsMatch()) return respond(412, { message: "etag" });
     state.listings[listing[1]] = JSON.parse(body.toString());
+    if (state.flattenNotes)
+      state.listings[listing[1]].recentChanges = state.listings[
+        listing[1]
+      ].recentChanges.replaceAll("\n", " ");
     state.etag += 1;
     return respond(200, state.listings[listing[1]], etag());
   }
@@ -450,6 +454,31 @@ test("release notes are written to every language of the listing", async () => {
   assert.equal(state.committed, true);
 });
 
+test("notes of several lines reach the listing line for line, and the log says so", async () => {
+  const notes = "- TV: one thing.\n- Phone: another.\n- A third.";
+  const lines = [];
+  await run({ notes, log: (line) => lines.push(line) });
+  assert.equal(state.listings["en-US"].recentChanges, notes);
+  assert.ok(
+    lines.includes(
+      `amazon: release notes set for en-US: 3 line(s), ${notes.length} characters, and Amazon holds them as sent`,
+    ),
+    lines.join("\n"),
+  );
+});
+
+test("the log says when Amazon holds the notes differently from what was sent", async () => {
+  state.flattenNotes = true;
+  const lines = [];
+  await run({ notes: "one\ntwo", log: (line) => lines.push(line) });
+  assert.ok(
+    lines.includes(
+      "amazon: release notes set for en-US: 2 line(s), 7 characters. Amazon holds them changed: 1 line(s), 7 characters",
+    ),
+    lines.join("\n"),
+  );
+});
+
 test("a dry run uploads and validates, then deletes its edit and commits nothing", async () => {
   const result = await run({ dryRun: true, notes: undefined });
   assert.deepEqual(result, { editId: "edit-1", committed: false });
@@ -599,6 +628,21 @@ test("as a command: DRY_RUN=false submits with its notes", async () => {
   assert.equal(
     state.listings["en-US"].recentChanges,
     "Notes from the workflow",
+  );
+});
+
+test("as a command: notes of several lines in RELEASE_NOTES arrive line for line", async () => {
+  const notes = "- TV: one thing.\n- Phone: another.";
+  const result = await runScript(["--apk", apkPath, "--version-code", "45"], {
+    ...CREDENTIALS,
+    DRY_RUN: "false",
+    RELEASE_NOTES: `${notes}\n`,
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(state.listings["en-US"].recentChanges, notes);
+  assert.match(
+    result.stdout,
+    /release notes set for en-US: 2 line\(s\), 34 characters/,
   );
 });
 

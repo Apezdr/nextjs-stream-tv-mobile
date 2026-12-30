@@ -458,13 +458,27 @@ export async function submitToAmazon({
     const languages = Object.keys(
       (await call("GET", `${edit}/listings`)).json?.listings ?? {},
     );
+    // The log says how much went in and whether Amazon's answer holds the same
+    // text: notes of several lines cross a workflow input and an environment
+    // variable on the way here.
+    const sent = notes ?? REHEARSAL_NOTES;
+    const sizeOf = (text) =>
+      `${text.split("\n").length} line(s), ${text.length} characters`;
     for (const language of languages) {
       const listing = await call("GET", `${edit}/listings/${language}`);
-      await call("PUT", `${edit}/listings/${language}`, {
+      const written = await call("PUT", `${edit}/listings/${language}`, {
         headers: { "If-Match": listing.etag },
-        json: { ...listing.json, recentChanges: notes ?? REHEARSAL_NOTES },
+        json: { ...listing.json, recentChanges: sent },
       });
-      log(`amazon: release notes set for ${language}`);
+      const held = written.json?.recentChanges;
+      log(
+        `amazon: release notes set for ${language}: ${sizeOf(sent)}` +
+          (typeof held !== "string"
+            ? ""
+            : held === sent
+              ? ", and Amazon holds them as sent"
+              : `. Amazon holds them changed: ${sizeOf(held)}`),
+      );
     }
 
     // The one thing validation may say that does not end the run: a file that
