@@ -265,15 +265,25 @@ export function useMobilePlaybackSession(
 
   // Create optimized player. The source stays null until the quality
   // preference has resolved — the hook pins its first URL for the mount.
+  const playerSourceURL = quality.sourceReady ? playbackSourceURL : null;
   const { player, notifySourceReplaced } = useOptimizedVideoPlayer(
-    quality.sourceReady ? playbackSourceURL : null,
+    playerSourceURL,
     (p) => {
       p.timeUpdateEventInterval = 1;
       p.loop = false;
       p.bufferOptions = activeBufferOptionsRef.current;
       // Media controls in the system shade (title and artwork come from the
       // source's metadata). Needs the plugin's supportsBackgroundPlayback.
-      p.showNowPlayingNotification = true;
+      // Only the player that has something to play asks for them. The one
+      // made before the quality preference resolved has no source and is
+      // released as soon as the real one is made. On Android, asking joins
+      // the player to expo-video's playback service, and that first player
+      // leaving the service as the real one joined could take the real
+      // player's media session with it (no shade or lock-screen controls,
+      // no play/pause in picture-in-picture, headset keys to another app).
+      if (playerSourceURL) {
+        p.showNowPlayingNotification = true;
+      }
 
       const shouldRestart = restartedThisMountRef.current;
       const watchHistory = effectiveVideoData?.watchHistory;

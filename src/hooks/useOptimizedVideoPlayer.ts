@@ -1,5 +1,10 @@
 import { useIsFocused } from "expo-router/react-navigation";
-import { useVideoPlayer, VideoPlayer, VideoSource } from "expo-video";
+import {
+  PlayerBuilderOptions,
+  useVideoPlayer,
+  VideoPlayer,
+  VideoSource,
+} from "expo-video";
 import { useRef, useEffect, useCallback, useState } from "react";
 import { AppState, AppStateStatus, Platform } from "react-native";
 
@@ -33,6 +38,9 @@ export function useOptimizedVideoPlayer(
   videoURL: string | null,
   onPlayerSetup?: (player: VideoPlayer) => void,
   deferSetup?: boolean,
+  // Fixed when the player is made. Pass the same object on every render: a
+  // change in its contents makes a new player.
+  builderOptions?: PlayerBuilderOptions,
 ) {
   const isFocused = useIsFocused();
 
@@ -68,6 +76,7 @@ export function useOptimizedVideoPlayer(
   const player = useVideoPlayer(
     pinnedSourceObjectRef.current,
     deferSetup ? undefined : onPlayerSetup,
+    builderOptions,
   );
 
   // Source bookkeeping.

@@ -23,6 +23,7 @@ import { useBanner } from "@/src/data/hooks/useContent";
 import { BannerItem } from "@/src/data/types/content.types";
 import { useOptimizedVideoPlayer } from "@/src/hooks/useOptimizedVideoPlayer";
 import { navigationHelper } from "@/src/utils/navigationHelper";
+import { wasPageOpenedByTopBar } from "@/src/utils/topBarOpen";
 
 interface TVBannerProps {
   style?: ViewStyle;
@@ -60,6 +61,15 @@ const SOUND_WITH_PICTURE_MS = 2000; // the clip fading in, or back to the pictur
 const SOUND_ON_FOCUS_MS = 1000; // the focus arriving on a clip that is playing
 const SOUND_ON_BLUR_MS = 500; // the focus leaving
 const SOUND_CORRECTION_MS = 300; // found at the wrong level mid-clip
+
+// The banner is not a player the viewer operates. On Android every player has
+// a media session, and the system gives the remote's play/pause key (and a
+// headset's buttons, and a voice command) to it: a press paused the clip, which
+// then sat frozen on screen until the 60 s fallback. Made with this, the
+// player's session refuses every outside command (the expo-video patch,
+// RefuseCommandsCallback). It keeps the session on purpose: an app without one
+// is skipped, and the key would go to another app's player.
+const BANNER_PLAYER_OPTIONS = { acceptsMediaCommands: false };
 
 // ---- DIAGNOSTICS ---------------------------------------------------------
 // Flip to `__DEV__` to trace the banner state machine. Off by default: these
@@ -204,6 +214,11 @@ export default function TVBanner({ style }: TVBannerProps) {
   // Banner focus state for TV remote navigation
   const bannerRef = useRef<View>(null);
   const [isBannerFocused, setIsBannerFocused] = useState(false);
+  // Home opened from its top bar tab leaves the focus on the tab: the banner
+  // asks for the focus as it is drawn only when no tab opened the page (the
+  // app starting). Read once, as the banner mounts: the list may arrive after
+  // the viewer has moved on.
+  const [openedByTopBar] = useState(wasPageOpenedByTopBar);
 
   // The cycle runs only on the home page, in front, and not while the viewer
   // is stepping through slides.
@@ -230,6 +245,8 @@ export default function TVBanner({ style }: TVBannerProps) {
       p.volume = 0; // Start with volume at 0
       p.allowsExternalPlayback = false;
     },
+    false,
+    BANNER_PLAYER_OPTIONS,
   );
 
   // Debug video URL changes
@@ -1610,7 +1627,7 @@ export default function TVBanner({ style }: TVBannerProps) {
         {/* Single banner with animated opacity */}
         <Animated.View style={[styles.bannerLayer, animatedBannerStyle]}>
           <Pressable
-            hasTVPreferredFocus
+            hasTVPreferredFocus={!openedByTopBar}
             focusable
             ref={bannerRef}
             style={styles.bannerTouchable}
@@ -1622,6 +1639,15 @@ export default function TVBanner({ style }: TVBannerProps) {
           </Pressable>
         </Animated.View>
       </TVFocusGuideView>
+      {/* The mark of the focus: the border the cards in the rows below wear.
+          Always mounted, so nothing is created under the focus. */}
+      <View
+        pointerEvents="none"
+        style={[
+          styles.focusBorder,
+          !isBannerFocused && styles.focusBorderHidden,
+        ]}
+      />
     </View>
   );
 }
@@ -1722,6 +1748,19 @@ const styles = StyleSheet.create({
     color: "#CCCCCC",
     fontSize: 14,
     marginLeft: 15,
+  },
+  focusBorder: {
+    borderColor: "#FFFFFF",
+    borderRadius: 10,
+    borderWidth: 3,
+    bottom: 0,
+    left: 0,
+    position: "absolute",
+    right: 0,
+    top: 0,
+  },
+  focusBorderHidden: {
+    opacity: 0,
   },
   imageOverlay: {
     bottom: 0,
