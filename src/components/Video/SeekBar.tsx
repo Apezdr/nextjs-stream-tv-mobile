@@ -43,6 +43,13 @@ interface SeekBarProps {
   onStopSeeking?: () => void;
   hasTVPreferredFocus?: boolean;
   /**
+   * The remote is being used in another window (the settings panel, the
+   * episode overlay): its keys are not for the bar. The bar hears every key
+   * the app is sent, and being the view in focus in its own window says
+   * nothing about which window has the remote.
+   */
+  remoteElsewhere?: boolean;
+  /**
    * The view UP goes to, as a node handle, when more than one is above the
    * bar. The platform's own search is used while that view cannot take the
    * focus.
@@ -91,6 +98,7 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
       onStartSeeking,
       onStopSeeking,
       hasTVPreferredFocus = false,
+      remoteElsewhere = false,
       nextFocusUp,
       playerState = "normal",
       stateMessage,
@@ -284,9 +292,10 @@ const SeekBar = React.forwardRef<SeekBarRef, SeekBarProps>(
       onSeekBy(skipAmount);
     };
 
-    // Handle TV remote events when focused
+    // Handle TV remote events when focused, and only while the remote is
+    // in this window: a Modal's keys reach this listener too.
     useTVEventHandler((evt) => {
-      if (!isFocused) return;
+      if (!isFocused || remoteElsewhere) return;
       // The remote's activity is counted by RemoteActivityProvider, which
       // hears every key: counting it here as well would undo the short wait
       // it keeps after a resume (settleActivity).
