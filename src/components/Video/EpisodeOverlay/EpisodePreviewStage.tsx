@@ -36,7 +36,13 @@
 // (see CLAUDE.md, "Episode previews"). `acceptsMediaCommands: false` keeps
 // the session and does not help. With no session of its own, the remote's
 // play/pause key goes to the paused episode's session during a clip: an
-// episode that starts under the stage is paused again.
+// episode that starts under the stage is paused again. It makes no sound
+// in the moment that takes: while the stage is up the episode's volume is
+// held at nothing, and put back when the stage goes.
+//
+// The stage says when it has paused the episode, and when the viewer has
+// taken it back (`onHold`): a picture a preview paused is not one the
+// viewer left, and the player does not darken it (usePreviewHold).
 import { useVideoPlayer, VideoView, type VideoPlayer } from "expo-video";
 import {
   memo,
@@ -101,6 +107,11 @@ export interface EpisodePreviewStageProps {
   /** What is paused under the stage: "Paused · E7 · Name". */
   pausedLine: string | null;
   leaving: MutableRefObject<PreviewLeaving>;
+  /**
+   * The stage has paused the episode (true), or the viewer has started it
+   * again on its own card (false). Not called as the picker closes.
+   */
+  onHold?: (held: boolean) => void;
 }
 
 // See the note at the top of this file. Never give this player a session,
@@ -204,6 +215,7 @@ const EpisodePreviewStage = memo(
     episodePlayer,
     pausedLine,
     leaving,
+    onHold,
   }: EpisodePreviewStageProps) => {
     const { width, height } = useWindowDimensions();
     const player = useVideoPlayer(
@@ -253,11 +265,17 @@ const EpisodePreviewStage = memo(
     episodeRef.current = episodePlayer;
     /** The stage paused the episode: it goes on when the viewer closes the picker. */
     const pausedEpisode = useRef(false);
-    /** The episode's sound, on its way out as the stage comes. */
-    const episodeFade = useRef<{
-      ticker: Ticker;
+    const onHoldRef = useRef(onHold);
+    onHoldRef.current = onHold;
+    /**
+     * The episode's sound while the stage is up: the volume it had, which
+     * it gets back when the stage goes, and the fade that takes it out
+     * ahead of the pause (null once that is done, or when there was none).
+     */
+    const episodeSound = useRef<{
       from: VideoPlayer;
       volume: number;
+      ticker: Ticker | null;
     } | null>(null);
 
     /** Where the clip in hand ends on its own clock, when that can be told. */
@@ -312,18 +330,26 @@ const EpisodePreviewStage = memo(
       }).start();
     };
 
+    /** The stage paused the episode, or the viewer has it back. */
+    const holdEpisode = (held: boolean) => {
+      if (pausedEpisode.current === held) return;
+      pausedEpisode.current = held;
+      onHoldRef.current?.(held);
+    };
+
     /**
-     * The episode's sound has gone, or the stage is done with: its volume is
-     * put back where it was, after the pause when there is one.
+     * The stage is done with the episode's sound: its volume goes back
+     * where it was. A fade that was still under way ends here, with the
+     * pause it was on its way to when `pause` says so.
      */
-    const settleEpisodeSound = (pause: boolean) => {
-      const fading = episodeFade.current;
-      if (!fading) return;
-      episodeFade.current = null;
-      clearInterval(fading.ticker);
+    const releaseEpisodeSound = (pause: boolean) => {
+      const sound = episodeSound.current;
+      if (!sound) return;
+      episodeSound.current = null;
+      if (sound.ticker) clearInterval(sound.ticker);
       try {
-        if (pause) fading.from.pause();
-        fading.from.volume = fading.volume;
+        if (pause && sound.ticker) sound.from.pause();
+        sound.from.volume = sound.volume;
       } catch {
         // released
       }
@@ -334,45 +360,65 @@ const EpisodePreviewStage = memo(
      * goes over the same time, so the two cross where the app mixes the
      * sound; where it goes to a receiver untouched, this is a cut at the
      * pause. An episode the viewer had paused is left as it is.
+     *
+     * Either way its volume then stays at nothing for as long as the stage
+     * is up. The remote's play/pause key can start it under the stage (see
+     * the note at the top); it is paused again within the moment, and that
+     * moment must not be heard over the clip.
      */
-    const pauseEpisode = () => {
-      if (episodeFade.current) return;
+    const quietEpisode = () => {
+      if (episodeSound.current) return;
       const from = episodeRef.current;
+      let playing = false;
       let volume = 1;
       try {
-        if (!from.playing) {
-          log("stage up: the episode was not playing");
-          return;
-        }
+        playing = from.playing;
         volume = from.volume;
+        if (!playing) from.volume = 0;
       } catch {
         return; // released
       }
+      if (!playing) {
+        if (!pausedEpisode.current)
+          log("stage up: the episode was not playing");
+        episodeSound.current = { from, volume, ticker: null };
+        return;
+      }
       log("stage up: the episode pauses");
-      pausedEpisode.current = true;
+      holdEpisode(true);
       // Done by the time the stage covers it.
       const steps = Math.max(1, Math.floor(STAGE_FADE_MS / SOUND_STEP_MS));
       let step = 0;
       const ticker = setInterval(() => {
         step += 1;
-        if (step >= steps) {
-          settleEpisodeSound(true);
+        const sound = episodeSound.current;
+        if (!sound || sound.from !== from) {
+          clearInterval(ticker);
           return;
         }
+        const done = step >= steps;
         try {
-          from.volume = volume * (1 - step / steps);
+          from.volume = done ? 0 : volume * (1 - step / steps);
+          if (done) from.pause();
         } catch {
-          settleEpisodeSound(false); // released
+          // released: nothing left to fade
+          clearInterval(ticker);
+          sound.ticker = null;
+          return;
+        }
+        if (done) {
+          clearInterval(ticker);
+          sound.ticker = null;
         }
       }, SOUND_STEP_MS);
-      episodeFade.current = { ticker, from, volume };
+      episodeSound.current = { from, volume, ticker };
     };
 
     const raiseStage = () => {
       if (stageUpRef.current) return;
       stageUpRef.current = true;
       setStageUp(true);
-      pauseEpisode();
+      quietEpisode();
     };
 
     const lowerStage = () => {
@@ -380,6 +426,8 @@ const EpisodePreviewStage = memo(
       log("stage down: on the episode that is playing");
       stageUpRef.current = false;
       setStageUp(false);
+      // The paused episode is the viewer's again, with its sound.
+      releaseEpisodeSound(true);
     };
 
     /**
@@ -539,16 +587,17 @@ const EpisodePreviewStage = memo(
 
     // The episode under the stage stays paused. The clip's player has no
     // media session, so the remote's play/pause key goes to the episode's
-    // during a clip and would start it under the stage. With the stage down
-    // (on its own card) the episode is the viewer's to start and stop, and
-    // what they leave it doing is how it stays.
+    // during a clip and would start it under the stage. It is paused again
+    // here, unheard: its volume is at nothing while the stage is up. With
+    // the stage down (on its own card) the episode is the viewer's to start
+    // and stop, and what they leave it doing is how it stays.
     useEffect(() => {
       const listener = episodePlayer.addListener(
         "playingChange",
         ({ isPlaying }) => {
           if (!isPlaying) return;
           if (!stageUpRef.current) {
-            pausedEpisode.current = false;
+            holdEpisode(false);
             return;
           }
           log("the episode started under the stage: paused again");
@@ -617,7 +666,9 @@ const EpisodePreviewStage = memo(
         if (fade.current) clearInterval(fade.current);
         stageUpRef.current = false;
         const back = leaving.current === "back";
-        settleEpisodeSound(!back);
+        // The volume goes back however the picker closes: the same player
+        // plays what comes next.
+        releaseEpisodeSound(!back);
         if (!pausedEpisode.current) return;
         if (!back) {
           log(

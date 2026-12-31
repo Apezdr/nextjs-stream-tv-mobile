@@ -8,8 +8,10 @@ import {
   PauseDimInput,
   pauseDimIntent,
   usePauseDim,
+  PREVIEW_HOLD_RELEASE_MS,
   usePauseIdleStage,
   usePauseResume,
+  usePreviewHold,
 } from "../usePauseDim";
 
 import { PAUSE_IDLE_STAGE_MS } from "@/src/utils/playerScrim";
@@ -303,5 +305,96 @@ describe("usePauseResume", () => {
     set(false, false);
     set(false, true);
     expect(onResume).not.toHaveBeenCalled();
+  });
+});
+
+describe("usePreviewHold", () => {
+  let held = false;
+  let setHeld: (value: boolean) => void = () => {};
+  let renderer: ReactTestRenderer;
+
+  function Probe(props: { pickerOpen: boolean; isPlaying: boolean }) {
+    [held, setHeld] = usePreviewHold(props.pickerOpen, props.isPlaying);
+    return null;
+  }
+  const set = (pickerOpen: boolean, isPlaying: boolean) =>
+    act(() => {
+      const probe = <Probe pickerOpen={pickerOpen} isPlaying={isPlaying} />;
+      if (renderer) renderer.update(probe);
+      else renderer = create(probe);
+    });
+  const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms));
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    held = false;
+    renderer = undefined as unknown as ReactTestRenderer;
+  });
+  afterEach(() => {
+    act(() => renderer?.unmount());
+    jest.useRealTimers();
+  });
+
+  it("holds nothing until the stage says it has paused the episode", () => {
+    set(true, true);
+    expect(held).toBe(false);
+    set(true, false);
+    expect(held).toBe(false);
+  });
+
+  it("holds for as long as the picker is open, however long that is", () => {
+    set(true, true);
+    act(() => setHeld(true));
+    // The episode is still playing as its sound goes; then it pauses.
+    expect(held).toBe(true);
+    set(true, false);
+    wait(PREVIEW_HOLD_RELEASE_MS * 60);
+    expect(held).toBe(true);
+  });
+
+  it("is not ended by an episode that plays for a moment under the stage", () => {
+    set(true, false);
+    act(() => setHeld(true));
+    // The remote's play/pause key: the stage pauses it again.
+    set(true, true);
+    set(true, false);
+    expect(held).toBe(true);
+  });
+
+  it("ends at the stage's word: the viewer started the episode on its own card", () => {
+    set(true, false);
+    act(() => setHeld(true));
+    act(() => setHeld(false));
+    expect(held).toBe(false);
+  });
+
+  it("ends as the episode goes on once the picker has closed", () => {
+    set(true, false);
+    act(() => setHeld(true));
+    set(false, false);
+    expect(held).toBe(true);
+    set(false, true);
+    expect(held).toBe(false);
+  });
+
+  it("ends a moment after the picker closed on an episode that stays paused", () => {
+    // Another episode was chosen, or the screensaver closed the picker.
+    set(true, false);
+    act(() => setHeld(true));
+    set(false, false);
+    wait(PREVIEW_HOLD_RELEASE_MS - 1);
+    expect(held).toBe(true);
+    wait(1);
+    expect(held).toBe(false);
+  });
+
+  it("starts again with a picker opened again in that moment", () => {
+    set(true, false);
+    act(() => setHeld(true));
+    set(false, false);
+    wait(PREVIEW_HOLD_RELEASE_MS / 2);
+    set(true, false);
+    wait(PREVIEW_HOLD_RELEASE_MS * 2);
+    expect(held).toBe(true);
   });
 });

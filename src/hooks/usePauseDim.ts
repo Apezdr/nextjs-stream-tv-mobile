@@ -117,3 +117,41 @@ export function usePauseIdleStage(
   // effect above has cleared it: the picture must not stay dark for a frame.
   return leftAlone ? stage : 0;
 }
+
+/**
+ * How long after the episode picker closes a preview's pause still counts
+ * as the preview's. The episode goes on in that time when the viewer
+ * closed the picker to watch it.
+ */
+export const PREVIEW_HOLD_RELEASE_MS = 1000;
+
+/**
+ * An episode that a preview paused (EpisodePreviewStage) is not a picture
+ * the viewer left alone: while the picker is open it is not darkened, and
+ * the time it has been paused is not counted. The stage says when it has
+ * paused the episode and when the viewer has taken it back; the second
+ * value is what it calls. Whatever plays for a moment under the stage does
+ * not end the hold: only the stage's word does while the picker is open.
+ *
+ * Once the picker has closed, the hold ends as the episode plays again, or
+ * after a moment when it does not (another episode was chosen, or the
+ * screensaver closed the picker). From then a pause is a pause.
+ */
+export function usePreviewHold(
+  pickerOpen: boolean,
+  isPlaying: boolean,
+): [boolean, (held: boolean) => void] {
+  const [held, setHeld] = useState(false);
+
+  useEffect(() => {
+    if (!held || pickerOpen) return;
+    if (isPlaying) {
+      setHeld(false);
+      return;
+    }
+    const timer = setTimeout(() => setHeld(false), PREVIEW_HOLD_RELEASE_MS);
+    return () => clearTimeout(timer);
+  }, [held, pickerOpen, isPlaying]);
+
+  return [held, setHeld];
+}

@@ -124,6 +124,7 @@ export interface EpisodeOverlayProps {
     episode: TVDeviceEpisode,
     choice?: EpisodeSeasonChoice,
   ) => boolean | void;
+  /** BACK was pressed: the overlay is to close. Called for that key only. */
   onClose: () => void;
   /** The viewer did something in the overlay. */
   onActivity?: () => void;
@@ -132,6 +133,11 @@ export interface EpisodeOverlayProps {
    * (EpisodePreviewStage), unless previews are switched off in Settings.
    */
   previewPlayer?: VideoPlayer | null;
+  /**
+   * The preview has paused the episode (true), or the viewer has started
+   * it again on its own card (false). See usePreviewHold.
+   */
+  onPreviewHold?: (held: boolean) => void;
 }
 
 /** Cards without a picture or a name, in the row's place while it loads. */
@@ -148,6 +154,7 @@ const OpenOverlay = ({
   onClose,
   onActivity,
   previewPlayer = null,
+  onPreviewHold,
 }: EpisodeOverlayProps) => {
   const { width: viewport } = useWindowDimensions();
   const previewsOn = useEpisodePreviewsEnabled();
@@ -327,6 +334,7 @@ const OpenOverlay = ({
             episodePlayer={previewPlayer}
             pausedLine={pausedUnderPreview}
             leaving={leaving}
+            onHold={onPreviewHold}
           />
         ) : null}
         <View style={styles.band} testID="episode-overlay">

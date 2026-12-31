@@ -223,6 +223,7 @@ function open(
   const calls = {
     onSelect: jest.fn<boolean | void, [TVDeviceEpisode]>(),
     onClose: jest.fn(),
+    onPreviewHold: jest.fn<void, [boolean]>(),
   };
   const props: EpisodeOverlayProps = {
     open: true,
@@ -383,14 +384,20 @@ describe("the episode picker's preview", () => {
       "Paused · E3 · The Ferry",
     );
 
-    // The episode's sound goes as the stage comes, then it pauses, with
-    // its volume where it was.
+    // The episode's sound goes as the stage comes, then it pauses, and
+    // its volume stays at nothing under the stage.
     wait(STAGE_FADE_MS / 2);
     expect(episodePlayer.playing).toBe(true);
     expect(episodePlayer.volume).toBeLessThan(1);
+    expect(episodePlayer.volume).toBeGreaterThan(0);
     wait(STAGE_FADE_MS / 2);
     expect(episodePlayer.playing).toBe(false);
-    expect(episodePlayer.volume).toBe(1);
+    expect(episodePlayer.volume).toBe(0);
+    expect(episodePlayer.pauses).toBe(1);
+    // Nothing more is done to it while the clip plays.
+    wait(STAGE_FADE_MS * 4);
+    expect(episodePlayer.volume).toBe(0);
+    expect(episodePlayer.pauses).toBe(1);
   });
 
   it("asks for the part of the episode this viewer should see", async () => {
@@ -678,6 +685,44 @@ describe("the episode picker's preview", () => {
     expect(episodePlayer.playing).toBe(false);
   });
 
+  it("gives the episode its volume back on its own card, and takes it again on another", async () => {
+    const { root, episodePlayer } = open();
+    act(() => {
+      episodePlayer.volume = 0.6;
+    });
+    await rest(root, 4);
+    firstPicture();
+    wait(STAGE_FADE_MS);
+    expect(episodePlayer.volume).toBe(0);
+
+    focus(root, 3);
+    expect(episodePlayer.volume).toBe(0.6);
+    expect(episodePlayer.playing).toBe(false);
+
+    // The stage comes back for another card: the still at once, then the
+    // rest. The episode is paused already and stays silent.
+    await rest(root, 5);
+    firstPicture();
+    expect(stageUp(root)).toBe(true);
+    expect(episodePlayer.volume).toBe(0);
+    expect(episodePlayer.playing).toBe(false);
+  });
+
+  it("pauses the episode and gives its volume back when its card is reached while its sound is going", async () => {
+    const { root, episodePlayer } = open();
+    await rest(root, 4);
+    firstPicture();
+    wait(STAGE_FADE_MS / 2);
+    expect(episodePlayer.playing).toBe(true);
+
+    focus(root, 3);
+    expect(episodePlayer.playing).toBe(false);
+    expect(episodePlayer.volume).toBe(1);
+    // The fade is over: nothing turns it down afterwards.
+    wait(STAGE_FADE_MS * 2);
+    expect(episodePlayer.volume).toBe(1);
+  });
+
   it("lets the episode go on when the viewer closes the picker with BACK", async () => {
     const { root, calls, episodePlayer, close } = open();
     await rest(root, 4);
@@ -713,6 +758,8 @@ describe("the episode picker's preview", () => {
     expect(calls.onSelect).toHaveBeenCalledTimes(1);
     close();
     expect(episodePlayer.playing).toBe(false);
+    // The same player plays the episode chosen: its volume is back.
+    expect(episodePlayer.volume).toBe(1);
   });
 
   it("still lets the episode go on at BACK after a choice the player did not take", async () => {
@@ -741,24 +788,91 @@ describe("the episode picker's preview", () => {
   });
 
   it("does not start an episode the viewer had paused", async () => {
-    const { root, episodePlayer, close } = open({}, { episodePlaying: false });
+    const { root, calls, episodePlayer, close } = open(
+      {},
+      { episodePlaying: false },
+    );
     await rest(root, 4);
     firstPicture();
-    wait(STAGE_FADE_MS);
+    // Silent at once under the stage: there is no sound to fade.
     expect(stageUp(root)).toBe(true);
+    expect(episodePlayer.volume).toBe(0);
+    wait(STAGE_FADE_MS);
     back(root);
     close();
     expect(episodePlayer.playing).toBe(false);
+    expect(episodePlayer.volume).toBe(1);
+    expect(episodePlayer.pauses).toBe(0);
+    // The stage did not pause it, and never says it did.
+    expect(calls.onPreviewHold).not.toHaveBeenCalled();
   });
 
-  it("pauses the episode again when it starts under the stage", async () => {
+  it("pauses the episode again when it starts under the stage, and it is not heard", async () => {
     const { root, episodePlayer } = open();
     await rest(root, 4);
     firstPicture();
     wait(STAGE_FADE_MS);
     // The remote's play/pause key goes to the episode's media session.
+    const heard: number[] = [];
+    episodePlayer.addListener("playingChange", (() => {
+      heard.push(episodePlayer.volume);
+    }) as never);
     act(() => episodePlayer.play());
     expect(episodePlayer.playing).toBe(false);
+    // Started and stopped, at no volume both times.
+    expect(heard).toEqual([0, 0]);
+    expect(episodePlayer.volume).toBe(0);
+  });
+
+  it("pauses an episode the viewer had paused when it starts under the stage, unheard", async () => {
+    const { root, episodePlayer, close } = open({}, { episodePlaying: false });
+    await rest(root, 4);
+    firstPicture();
+    const heard: number[] = [];
+    episodePlayer.addListener("playingChange", (() => {
+      heard.push(episodePlayer.volume);
+    }) as never);
+    act(() => episodePlayer.play());
+    expect(episodePlayer.playing).toBe(false);
+    expect(heard).toEqual([0, 0]);
+    // It was the viewer's pause, and still is.
+    back(root);
+    close();
+    expect(episodePlayer.playing).toBe(false);
+    expect(episodePlayer.volume).toBe(1);
+  });
+
+  it("says when it has paused the episode, and when the viewer has it back", async () => {
+    const { root, calls, episodePlayer, close } = open();
+    await rest(root, 4);
+    expect(calls.onPreviewHold).not.toHaveBeenCalled();
+    firstPicture();
+    // As the stage comes, before the pause itself.
+    expect(calls.onPreviewHold.mock.calls).toEqual([[true]]);
+    wait(STAGE_FADE_MS);
+
+    // Started under the stage and paused again: still the stage's pause.
+    act(() => episodePlayer.play());
+    // On its own card, and on to another: nothing new to say.
+    focus(root, 3);
+    await rest(root, 5);
+    firstPicture();
+    expect(calls.onPreviewHold.mock.calls).toEqual([[true]]);
+
+    // The viewer starts it on its own card: theirs again.
+    focus(root, 3);
+    act(() => episodePlayer.play());
+    expect(calls.onPreviewHold.mock.calls).toEqual([[true], [false]]);
+
+    // Another card pauses it again.
+    await rest(root, 4);
+    firstPicture();
+    expect(calls.onPreviewHold.mock.calls).toEqual([[true], [false], [true]]);
+
+    // Closing says nothing: the player sees that for itself.
+    back(root);
+    close();
+    expect(calls.onPreviewHold).toHaveBeenCalledTimes(3);
   });
 
   it("leaves the episode to the viewer on its own card", async () => {
