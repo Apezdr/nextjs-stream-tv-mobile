@@ -61,6 +61,7 @@ import {
   usePauseIdleStage,
   usePauseResume,
 } from "@/src/hooks/usePauseDim";
+import { usePlayerLength } from "@/src/hooks/usePlayerLength";
 import { usePlayerOpening } from "@/src/hooks/usePlayerOpening";
 import { useTitleLinger } from "@/src/hooks/useTitleLinger";
 import { useSubtitlePreferencesStore } from "@/src/stores/subtitlePreferencesStore";
@@ -347,10 +348,13 @@ const StandaloneVideoControls = memo(
       setIsPlaying((prev) => (prev === actual ? prev : actual));
     }, [player, currentTime, status]);
 
-    // Initialize duration from the player so the very first render doesn't fall
-    // into the `duration <= 0 → buffering` branch when expo-video has already
-    // resolved the source.
-    const [duration, setDuration] = useState(() => player?.duration || 0);
+    // The video's length, 0 while the player has none, and whether it has
+    // ever had one: what the button row is drawn for (usePlayerLength).
+    const { duration, hadLength } = usePlayerLength(
+      player,
+      status,
+      currentTime,
+    );
 
     // Audio track state comes straight from the player, no prop plumbing.
     const {
@@ -526,12 +530,14 @@ const StandaloneVideoControls = memo(
       settleActivity(RESUME_CONTROLS_MS),
     );
 
-    // A season's episodes, once the video has a length (the button row waits
-    // for that too). The overlay itself only needs the episodes: an episode
-    // switch takes the length away for a moment, and must not close it.
+    // A season's episodes, once the video has had a length (the button row
+    // waits for that too). The overlay itself only needs the episodes: an
+    // episode switch takes the length away for a moment, and must not close
+    // it. Nor may the Episodes button go for that moment: the focus is on it
+    // in this window while the overlay is open.
     const hasSeason =
       videoInfo?.type === "tv" && !!episodes && episodes.length > 0;
-    const hasEpisodes = duration > 0 && hasSeason;
+    const hasEpisodes = hadLength && hasSeason;
     const episodesShown = episodesOpen && hasSeason;
     // The overlay offers the show's other seasons (as it works that out).
     const hasSeasonChoice = useMemo(
@@ -837,20 +843,6 @@ const StandaloneVideoControls = memo(
         dotAnim3.setValue(0.4);
       }
     }, [isEpisodeSwitching, dotAnim1, dotAnim2, dotAnim3]);
-
-    // Set up duration tracking. We re-read player.duration on every
-    // statusChange AND timeUpdate so the value is captured as soon as the
-    // player resolves it. Listening only to statusChange used to work because
-    // the page remounted several times during load (re-running the effect each
-    // time); with the load now stabilized, statusChange may fire only once
-    // before duration is populated, which would leave `duration` at 0 and
-    // hide the button row (gated on duration > 0) and break down-navigation
-    // from the seek bar.
-    useEffect(() => {
-      if (player && player.duration && player.duration !== duration) {
-        setDuration(player.duration);
-      }
-    }, [player, status, currentTime, duration]);
 
     // Player control functions
     const handleTogglePlay = useCallback(() => {
@@ -1404,6 +1396,10 @@ const StandaloneVideoControls = memo(
                 onSeek={handleSeek}
                 onSeekBy={handleSeekBy}
                 onTogglePlay={handleTogglePlay}
+                // The panel and the overlay are windows of their own: a key
+                // pressed in one is not for the bar, whatever has the focus
+                // in this window.
+                remoteElsewhere={panelOpen || episodesOpen}
                 nextFocusUp={backHandle}
                 // Native initial focus, so it does not depend on the timing of
                 // the imperative requestTVFocus() effect below. Safe as a
@@ -1424,13 +1420,17 @@ const StandaloneVideoControls = memo(
               />
 
               {/* 4. One row of buttons, each opening the settings panel on
-                  its tab, and Episodes opening the episode overlay - only
-                  shown when duration is available. The guide spans the
-                  width, so DOWN from the (full-width) seek bar lands in
-                  this row of narrow centered buttons and comes back to the
-                  button last used. LEFT and RIGHT stop at its ends; DOWN
-                  stops here for a title with no episodes. */}
-              {duration > 0 && (
+                  its tab, and Episodes opening the episode overlay. The
+                  guide spans the width, so DOWN from the (full-width) seek
+                  bar lands in this row of narrow centered buttons and comes
+                  back to the button last used. LEFT and RIGHT stop at its
+                  ends; DOWN stops here for a title with no episodes.
+
+                  The row is drawn once the video has had a length, and then
+                  keeps its place: a replaced source (a quality change made
+                  in the panel) has no length while it loads, and the button
+                  that opened the panel holds the focus in this window. */}
+              {hadLength && (
                 <TVFocusGuideView
                   autoFocus
                   trapFocusLeft
