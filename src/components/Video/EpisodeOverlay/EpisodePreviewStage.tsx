@@ -98,14 +98,19 @@ export interface EpisodePreviewStageProps {
   onPlayingCard: boolean;
   /** The watch page's own player: the episode under the picker. */
   episodePlayer: VideoPlayer;
-  /** "E7 · Name" of the episode that is playing. */
-  playingHeading: string | null;
+  /** What is paused under the stage: "Paused · E7 · Name". */
+  pausedLine: string | null;
   leaving: MutableRefObject<PreviewLeaving>;
 }
 
 // See the note at the top of this file. Never give this player a session,
 // and never use these options for a player that is alone on screen.
 const PREVIEW_PLAYER_OPTIONS = { hasMediaSession: false };
+
+// One line for each thing a clip does, a few for each card rested on: what
+// a device run is read from (`adb logcat -s ReactNativeJS`). No address is
+// written, only the episode's number and the window.
+const log = (...parts: unknown[]) => console.log("[EpisodePreview]", ...parts);
 
 /** The still, asked for at one of the image optimizer's own widths. */
 const STILL_REQUEST_WIDTH = 1200;
@@ -117,12 +122,23 @@ const CLIP_OUT_MS = 400;
 const CLIP_LEAVE_MS = 120;
 const SOUND_IN_MS = 700;
 const SOUND_OUT_MS = 500;
-/** How long before its end a clip's sound starts to go. */
-const CLIP_END_LEAD_S = 0.6;
+/**
+ * How long before its end a clip's sound starts to go. The player says where
+ * the clip is four times a second, so the sound has between this and a
+ * quarter second less to go in: longer than SOUND_OUT_MS either way.
+ */
+const CLIP_END_LEAD_S = 0.8;
 /** How often a fading sound is moved. */
 const SOUND_STEP_MS = 40;
 /** A length the player may report for a clip; anything else is not known. */
 const CLIP_LENGTH_MAX_S = 600;
+/**
+ * Nothing more of a clip has arrived for this long: what the player holds is
+ * taken to be all of it.
+ */
+const CLIP_ARRIVED_REST_MS = 1500;
+/** Less than this more of a clip is not counted as more. */
+const CLIP_ARRIVED_STEP_S = 0.05;
 
 interface GradientProps {
   id: string;
@@ -186,7 +202,7 @@ const EpisodePreviewStage = memo(
     seasonNumber,
     onPlayingCard,
     episodePlayer,
-    playingHeading,
+    pausedLine,
     leaving,
   }: EpisodePreviewStageProps) => {
     const { width, height } = useWindowDimensions();
@@ -225,9 +241,13 @@ const EpisodePreviewStage = memo(
     const ending = useRef(false);
     /** Where the clip's clock stood when it began. */
     const clockBase = useRef<number | null>(null);
+    /** How far the clip has arrived, on its own clock, and since when. */
+    const arrived = useRef({ upTo: 0, at: 0 });
     const patience = useRef<Timer | null>(null);
     const stall = useRef<Timer | null>(null);
     const fade = useRef<Ticker | null>(null);
+    /** When the clip in hand was asked for, for the log. */
+    const askedAt = useRef(0);
 
     const episodeRef = useRef(episodePlayer);
     episodeRef.current = episodePlayer;
@@ -239,6 +259,21 @@ const EpisodePreviewStage = memo(
       from: VideoPlayer;
       volume: number;
     } | null>(null);
+
+    /** Where the clip in hand ends on its own clock, when that can be told. */
+    const clipEnd = (now: number): number | null => {
+      if (clockBase.current === 0) {
+        let length = 0;
+        try {
+          length = player.duration;
+        } catch {
+          // released
+        }
+        if (length > 0 && length < CLIP_LENGTH_MAX_S) return length;
+      }
+      const { upTo, at } = arrived.current;
+      return upTo > 0 && now - at >= CLIP_ARRIVED_REST_MS ? upTo : null;
+    };
 
     const fadeSound = (target: number, ms: number) => {
       if (fade.current) clearInterval(fade.current);
@@ -305,11 +340,15 @@ const EpisodePreviewStage = memo(
       const from = episodeRef.current;
       let volume = 1;
       try {
-        if (!from.playing) return;
+        if (!from.playing) {
+          log("stage up: the episode was not playing");
+          return;
+        }
         volume = from.volume;
       } catch {
         return; // released
       }
+      log("stage up: the episode pauses");
       pausedEpisode.current = true;
       // Done by the time the stage covers it.
       const steps = Math.max(1, Math.floor(STAGE_FADE_MS / SOUND_STEP_MS));
@@ -338,6 +377,7 @@ const EpisodePreviewStage = memo(
 
     const lowerStage = () => {
       if (!stageUpRef.current) return;
+      log("stage down: on the episode that is playing");
       stageUpRef.current = false;
       setStageUp(false);
     };
@@ -359,6 +399,7 @@ const EpisodePreviewStage = memo(
       loaded.current = false;
       shown.current = false;
       ending.current = false;
+      arrived.current = { upTo: 0, at: 0 };
       clip.current = null;
       run.current += 1; // nothing the old run reports counts now
       setClipNote(null);
@@ -370,20 +411,26 @@ const EpisodePreviewStage = memo(
       } catch {
         // released
       }
+      if (wasLoaded) log(`clip dropped (${why})`);
       if (why !== "left") raiseStage();
     };
 
-    const startClip = (planned: PreviewClip) => {
+    const startClip = (planned: PreviewClip, episodeNumber: number) => {
       run.current += 1;
       const mine = run.current;
+      const { start, end, kind } = planned.window;
+      log(`E${episodeNumber} asked: ${start}-${end} s (${kind})`);
+      askedAt.current = Date.now();
       clip.current = planned;
       loaded.current = true;
       shown.current = false;
       ending.current = false;
       clockBase.current = null;
+      arrived.current = { upTo: 0, at: 0 };
       // A clip that shows no picture in time is given up.
       patience.current = setTimeout(() => {
         if (run.current !== mine || shown.current) return;
+        log(`no picture after ${PREVIEW_PATIENCE_MS} ms: given up`);
         dropClip("slow");
       }, PREVIEW_PATIENCE_MS);
       player
@@ -409,7 +456,9 @@ const EpisodePreviewStage = memo(
             // What the server said decides what is asked next: a busy
             // server is left alone for a while, a refused episode for good.
             const planned = clip.current;
-            const verdict = clipVerdict(clipErrorStatus(error.message));
+            const answer = clipErrorStatus(error.message);
+            const verdict = clipVerdict(answer);
+            log(`clip failed: ${answer ?? "no status"} (${verdict})`);
             if (planned && verdict === "busy") {
               previewMemory.busy(planned.clipBaseURL, Date.now());
             } else if (planned && verdict === "refused") {
@@ -427,7 +476,9 @@ const EpisodePreviewStage = memo(
             const mine = run.current;
             stall.current = setTimeout(() => {
               stall.current = null;
-              if (run.current === mine) dropClip("failed");
+              if (run.current !== mine) return;
+              log(`clip stood still for ${PREVIEW_STALL_MS} ms`);
+              dropClip("failed");
             }, PREVIEW_STALL_MS);
           } else if (stall.current) {
             clearTimeout(stall.current);
@@ -437,29 +488,32 @@ const EpisodePreviewStage = memo(
       );
       const timeListener = player.addListener(
         "timeUpdate",
-        ({ currentTime }) => {
+        ({ currentTime, bufferedPosition }) => {
           if (!loaded.current) return;
           if (clockBase.current === null) {
             clockBase.current = currentTime < 2 ? 0 : currentTime;
           }
           const planned = clip.current;
           if (!planned) return;
-          // The clip plays to its own end. Its sound goes a little before
-          // that, when the file says how long it is: one that is still
-          // being made does not.
-          if (!ending.current && clockBase.current === 0) {
-            let length = 0;
-            try {
-              length = player.duration;
-            } catch {
-              // released
+          // The clip plays to its own end, and its sound goes a little
+          // before that. Few clips say how long they are: one sent while it
+          // is made cannot, and the player reads a length only as a clip
+          // becomes ready. So the end is where what has arrived stops, once
+          // nothing more has arrived for a moment.
+          const now = Date.now();
+          if (bufferedPosition > arrived.current.upTo + CLIP_ARRIVED_STEP_S) {
+            arrived.current = { upTo: bufferedPosition, at: now };
+            if (ending.current) {
+              // More of it came after all: its sound comes back.
+              ending.current = false;
+              fadeSound(1, SOUND_IN_MS);
             }
-            if (
-              length > 0 &&
-              length < CLIP_LENGTH_MAX_S &&
-              currentTime >= length - CLIP_END_LEAD_S
-            ) {
+          }
+          if (!ending.current) {
+            const end = clipEnd(now);
+            if (end !== null && currentTime >= end - CLIP_END_LEAD_S) {
               ending.current = true;
+              log(`sound fades out: the clip ends at ${end.toFixed(1)} s`);
               fadeSound(0, SOUND_OUT_MS);
             }
           }
@@ -497,6 +551,7 @@ const EpisodePreviewStage = memo(
             pausedEpisode.current = false;
             return;
           }
+          log("the episode started under the stage: paused again");
           try {
             episodePlayer.pause();
           } catch {
@@ -529,8 +584,13 @@ const EpisodePreviewStage = memo(
         // comes, with the clip or without.
         setStaged({ episode: target, seasonNumber });
         const plan = planPreviewClip(target, previewMemory, Date.now());
-        if (plan.clip) startClip(plan.clip);
-        else raiseStage(); // nothing to ask for: the still and the facts
+        if (plan.clip) {
+          startClip(plan.clip, target.episodeNumber);
+        } else {
+          // Nothing to ask for: the still and the facts.
+          log(`E${target.episodeNumber} not asked for (${plan.why})`);
+          raiseStage();
+        }
       }, PREVIEW_REST_MS);
       return () => clearTimeout(timer);
       // Runs for a change of card only; the rest is read from refs.
@@ -558,7 +618,16 @@ const EpisodePreviewStage = memo(
         stageUpRef.current = false;
         const back = leaving.current === "back";
         settleEpisodeSound(!back);
-        if (!pausedEpisode.current || !back) return;
+        if (!pausedEpisode.current) return;
+        if (!back) {
+          log(
+            leaving.current === "chosen"
+              ? "closed on a chosen card: the episode stays paused"
+              : "closed, not by the viewer: the episode stays paused",
+          );
+          return;
+        }
+        log("closed: the episode goes on");
         try {
           episodeRef.current.play();
         } catch {
@@ -622,6 +691,7 @@ const EpisodePreviewStage = memo(
               onFirstFrameRender={() => {
                 if (!loaded.current || shown.current) return;
                 shown.current = true;
+                log(`first picture ${Date.now() - askedAt.current} ms`);
                 if (patience.current) clearTimeout(patience.current);
                 patience.current = null;
                 // The episode kept its picture and sound until now.
@@ -646,13 +716,13 @@ const EpisodePreviewStage = memo(
             />
           </View>
 
-          {playingHeading ? (
+          {pausedLine ? (
             <Text
               style={styles.paused}
               numberOfLines={1}
               testID="preview-stage-paused"
             >
-              Paused · {playingHeading}
+              {pausedLine}
             </Text>
           ) : null}
 

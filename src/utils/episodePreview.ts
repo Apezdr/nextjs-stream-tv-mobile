@@ -16,7 +16,10 @@ import type {
   TVDeviceEpisode,
   WatchHistory,
 } from "@/src/data/types/content.types";
-import { formatEpisodeLength } from "@/src/utils/episodeOverlay";
+import {
+  episodeHeading,
+  formatEpisodeLength,
+} from "@/src/utils/episodeOverlay";
 import {
   hasResumableProgress,
   isWatchCompleted,
@@ -335,6 +338,23 @@ export function planPreviewClip(
  */
 export function previewNote(kind: PreviewWindowKind): string {
   return kind === "in-progress" ? "Where you left off" : "Preview";
+}
+
+/**
+ * What the stage says of the episode under it: "Paused · E3 · The Ferry".
+ * The season is named for a show that offers more than one, whose row may
+ * be showing another: "Paused · S2 · E3 · The Ferry".
+ */
+export function pausedLine(
+  episode: Pick<TVDeviceEpisode, "episodeNumber" | "title">,
+  seasonNumber?: number | null,
+): string {
+  const heading = episodeHeading(episode);
+  if (seasonNumber == null || !Number.isFinite(seasonNumber)) {
+    return `Paused · ${heading}`;
+  }
+  const season = seasonNumber === 0 ? "Specials" : `S${seasonNumber}`;
+  return `Paused · ${season} · ${heading}`;
 }
 
 /** The name on the stage: the episode's own, or "Episode 4" for one without. */

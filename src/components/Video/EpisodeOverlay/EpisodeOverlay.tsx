@@ -90,6 +90,7 @@ import {
   seasonLabel,
   seasonUnavailableLine,
 } from "@/src/utils/episodeOverlay";
+import { pausedLine } from "@/src/utils/episodePreview";
 
 export { EPISODE_ROW_MOVE_MS };
 
@@ -284,13 +285,16 @@ const OpenOverlay = ({
   }, [onActivity]);
 
   const inFocus = shown?.[Math.min(focusIndex, count - 1)];
-  // What is paused under a preview: "E7 · Name" of the episode playing.
-  const playingHeading = useMemo(() => {
+  // What is paused under a preview, with its season where the row may be
+  // showing another.
+  const pausedUnderPreview = useMemo(() => {
     const playing = episodes.find(
       (episode) => episode.episodeNumber === playingEpisodeNumber,
     );
-    return playing ? episodeHeading(playing) : null;
-  }, [episodes, playingEpisodeNumber]);
+    return playing
+      ? pausedLine(playing, hasSeasons ? seasonNumber : null)
+      : null;
+  }, [episodes, playingEpisodeNumber, hasSeasons, seasonNumber]);
   const season = seasonLabel(shownSeason);
   const length = inFocus ? formatEpisodeLength(inFocus.duration) : null;
   const action = inFocus
@@ -321,7 +325,7 @@ const OpenOverlay = ({
               inFocus?.episodeNumber === playingEpisodeNumber
             }
             episodePlayer={previewPlayer}
-            playingHeading={playingHeading}
+            pausedLine={pausedUnderPreview}
             leaving={leaving}
           />
         ) : null}

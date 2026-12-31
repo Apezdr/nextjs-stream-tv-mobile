@@ -13,6 +13,7 @@ import {
   clipVerdict,
   clipWindowURL,
   createPreviewMemory,
+  pausedLine,
   planPreviewClip,
   previewFacts,
   previewName,
@@ -367,6 +368,26 @@ describe("previewNote", () => {
     expect(previewNote("in-progress")).toBe("Where you left off");
     expect(previewNote("finished")).toBe("Preview");
     expect(previewNote("not-started")).toBe("Preview");
+  });
+});
+
+describe("pausedLine", () => {
+  it("names the episode under the stage", () => {
+    expect(pausedLine({ episodeNumber: 3, title: "The Ferry" })).toBe(
+      "Paused · E3 · The Ferry",
+    );
+    expect(pausedLine({ episodeNumber: 3, title: "" })).toBe(
+      "Paused · Episode 3",
+    );
+  });
+
+  it("names its season for a show that offers more than one", () => {
+    expect(pausedLine({ episodeNumber: 3, title: "The Ferry" }, 2)).toBe(
+      "Paused · S2 · E3 · The Ferry",
+    );
+    expect(pausedLine({ episodeNumber: 1, title: "Behind It" }, 0)).toBe(
+      "Paused · Specials · E1 · Behind It",
+    );
   });
 });
 

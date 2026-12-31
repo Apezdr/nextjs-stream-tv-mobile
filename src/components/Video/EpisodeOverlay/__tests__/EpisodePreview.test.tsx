@@ -195,6 +195,8 @@ const opened = new Set<ReactTestRenderer>();
 let queryClient: QueryClient;
 beforeEach(() => {
   jest.useFakeTimers();
+  // The stage says what each clip does, for a device run.
+  jest.spyOn(console, "log").mockImplementation(() => {});
   queryClient = new QueryClient();
   mockMade.length = 0;
   mockClipView.onFirstFrameRender = undefined;
@@ -209,6 +211,7 @@ afterEach(() => {
   opened.clear();
   queryClient.clear();
   jest.useRealTimers();
+  jest.restoreAllMocks();
 });
 
 /** The picker, open over episode 3, which plays unless told otherwise. */
@@ -376,10 +379,9 @@ describe("the episode picker's preview", () => {
     expect(textOf(root, "preview-stage-name")).toBe("Low Tide");
     expect(textOf(root, "preview-stage-facts")).toBe("S1 · E4 · 39 min");
     expect(textOf(root, "preview-stage-note")).toBe("Preview");
-    expect(textOf(root, "preview-stage-paused")).toEqual([
-      "Paused · ",
-      "E3 · The Ferry",
-    ]);
+    expect(textOf(root, "preview-stage-paused")).toBe(
+      "Paused · E3 · The Ferry",
+    );
 
     // The episode's sound goes as the stage comes, then it pauses, with
     // its volume where it was.
@@ -427,6 +429,49 @@ describe("the episode picker's preview", () => {
     report(clip(), "timeUpdate", { currentTime: 14.5 });
     wait(600);
     expect(clip().volume).toBe(0);
+  });
+
+  it("takes the clip's end from what has arrived when the file does not say", async () => {
+    const { root, clip } = open();
+    await rest(root, 4);
+    firstPicture();
+    wait(SOUND_IN_FULL_MS);
+
+    // More is still arriving: nothing is done, however near the end of
+    // what is held the clip has played.
+    report(clip(), "timeUpdate", { currentTime: 0.25, bufferedPosition: 6 });
+    wait(1000);
+    report(clip(), "timeUpdate", { currentTime: 5.8, bufferedPosition: 6 });
+    wait(600);
+    expect(clip().volume).toBe(1);
+
+    // All of it is here, 15.2 s, and has been for a moment.
+    report(clip(), "timeUpdate", { currentTime: 6, bufferedPosition: 15.2 });
+    wait(1500);
+    report(clip(), "timeUpdate", { currentTime: 14.3, bufferedPosition: 15.2 });
+    wait(600);
+    expect(clip().volume).toBe(1);
+    report(clip(), "timeUpdate", { currentTime: 14.4, bufferedPosition: 15.2 });
+    wait(600);
+    expect(clip().volume).toBe(0);
+  });
+
+  it("brings the clip's sound back when more of it arrives after all", async () => {
+    const { root, clip } = open();
+    await rest(root, 4);
+    firstPicture();
+    wait(SOUND_IN_FULL_MS);
+
+    // The sending stood still with the clip at the end of what is held.
+    report(clip(), "timeUpdate", { currentTime: 0.25, bufferedPosition: 6 });
+    wait(1500);
+    report(clip(), "timeUpdate", { currentTime: 5.5, bufferedPosition: 6 });
+    wait(600);
+    expect(clip().volume).toBe(0);
+
+    report(clip(), "timeUpdate", { currentTime: 5.9, bufferedPosition: 9 });
+    wait(SOUND_IN_FULL_MS);
+    expect(clip().volume).toBe(1);
   });
 
   it("plays the clip to its own end, and the still stays", async () => {
