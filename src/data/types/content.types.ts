@@ -108,6 +108,12 @@ export interface TVDeviceEpisode {
   hdr: string;
   dimensions: string;
   watchHistory?: WatchHistory; // Optional watch history data for episodes
+  /**
+   * The address of the episode's clip file, for the episode picker's
+   * preview (contract §7.1). The app adds `start` and `end` in whole seconds
+   * and changes nothing else. Left out when there is no clip to ask for.
+   */
+  clipBaseURL?: string;
 }
 
 export interface TVDeviceMetadata {

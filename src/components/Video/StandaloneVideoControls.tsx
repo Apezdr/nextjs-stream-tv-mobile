@@ -940,18 +940,21 @@ const StandaloneVideoControls = memo(
     // deferred past the overlay's dismissal, so the focus the platform
     // restores to this window does not undo it. A card of another season
     // comes with that season (`choice`), and is never the one playing.
+    // It answers whether the episode was switched to: the overlay's preview
+    // leaves the episode it paused alone only for a switch.
     const handleEpisodeChoice = useCallback(
       (episode: TVDeviceEpisode, choice?: EpisodeSeasonChoice) => {
         if (!choice && episode.episodeNumber === playingEpisodeNumber) {
           closeEpisodes();
-          return;
+          return false;
         }
-        if (isEpisodeSwitching || !onEpisodeSelect) return;
+        if (isEpisodeSwitching || !onEpisodeSelect) return false;
         closeEpisodes();
         onEpisodeSelect(episode, choice);
         requestAnimationFrame(() => {
           seekBarRef.current?.focus();
         });
+        return true;
       },
       [
         playingEpisodeNumber,
@@ -1556,6 +1559,7 @@ const StandaloneVideoControls = memo(
           onSelect={handleEpisodeChoice}
           onClose={closeEpisodes}
           onActivity={resetActivityTimer}
+          previewPlayer={player}
         />
       </View>
     );
