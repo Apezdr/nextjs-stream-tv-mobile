@@ -3,10 +3,13 @@
 // means for the next ask.
 import type { WatchHistory } from "@/src/data/types/content.types";
 import {
+  PREVIEW_BUSY_MAX_WAIT_MS,
+  PREVIEW_BUSY_MIN_WAIT_MS,
   PREVIEW_BUSY_WAIT_MS,
   PREVIEW_PATIENCE_MS,
   PREVIEW_REST_MS,
   addressOrigin,
+  clipBusyWaitMs,
   clipEpisodeKey,
   clipErrorStatus,
   clipPlayLimitSeconds,
@@ -225,6 +228,51 @@ describe("clipErrorStatus", () => {
     ).toBeNull();
     expect(clipErrorStatus(undefined)).toBeNull();
     expect(clipErrorStatus(null)).toBeNull();
+  });
+
+  it("takes the status the player names before the one in its message", () => {
+    expect(clipErrorStatus("Source error", 429)).toBe(429);
+    expect(clipErrorStatus("Response code: 404", 422)).toBe(422);
+    expect(clipErrorStatus(undefined, 501)).toBe(501);
+  });
+
+  it("falls back to the message when the player names none", () => {
+    expect(clipErrorStatus("Response code: 404", null)).toBe(404);
+    expect(clipErrorStatus("Response code: 404", undefined)).toBe(404);
+    // Not a status.
+    expect(clipErrorStatus("Response code: 404", 0)).toBe(404);
+    expect(clipErrorStatus("unexpected end of stream", null)).toBeNull();
+  });
+});
+
+describe("clipBusyWaitMs", () => {
+  const NOW = Date.parse("2026-12-31T20:00:00Z");
+
+  it("waits as many seconds as the server asked", () => {
+    expect(clipBusyWaitMs("5", NOW)).toBe(5_000);
+    expect(clipBusyWaitMs(" 45 ", NOW)).toBe(45_000);
+  });
+
+  it("reads a date as the time until it", () => {
+    expect(clipBusyWaitMs("Thu, 31 Dec 2026 20:00:20 GMT", NOW)).toBe(20_000);
+  });
+
+  it("waits the usual 30 s when the server did not say, or said nothing readable", () => {
+    for (const header of [undefined, null, "", "  ", "soon", "-5", "1.5"]) {
+      expect(clipBusyWaitMs(header, NOW)).toBe(PREVIEW_BUSY_WAIT_MS);
+    }
+  });
+
+  it("never waits less than 1 s or more than 5 min", () => {
+    expect(clipBusyWaitMs("0", NOW)).toBe(PREVIEW_BUSY_MIN_WAIT_MS);
+    // A date that has passed.
+    expect(clipBusyWaitMs("Thu, 31 Dec 2026 19:59:00 GMT", NOW)).toBe(
+      PREVIEW_BUSY_MIN_WAIT_MS,
+    );
+    expect(clipBusyWaitMs("3600", NOW)).toBe(PREVIEW_BUSY_MAX_WAIT_MS);
+    expect(clipBusyWaitMs("Fri, 01 Jan 2027 20:00:00 GMT", NOW)).toBe(
+      PREVIEW_BUSY_MAX_WAIT_MS,
+    );
   });
 });
 

@@ -58,15 +58,25 @@ export const PREVIEW_EARLY_SECONDS = 5;
 
 /**
  * How long a server that answered that it is busy (`429`) is asked for no
- * clip, when how long it asked to be left alone is not known. The player
- * reports the status and not the `Retry-After` header.
+ * clip, when it did not say how long to leave it alone (`Retry-After`), or
+ * the player did not pass that on.
  */
 export const PREVIEW_BUSY_WAIT_MS = 30_000;
+/**
+ * The least and the most a busy server is left alone, whatever it asked
+ * for. One that says 0 was still busy a moment ago; one that names an hour
+ * would cost the evening's previews for one answer.
+ */
+export const PREVIEW_BUSY_MIN_WAIT_MS = 1_000;
+export const PREVIEW_BUSY_MAX_WAIT_MS = 5 * 60_000;
 
 /**
- * How long a clip that is on screen may stand still before it is ended. A
- * connection that broke off is not picked up again part of the way through:
- * the next answer can be another encode, with other bytes.
+ * How long a clip that is on screen may stand still before it is ended: a
+ * server that stopped sending without closing the connection. One that
+ * broke off is the player's error at the end of what arrived, and is not
+ * picked up part of the way through: the clip's player repeats no request
+ * (`retriesFailedLoads: false`), and the next answer can be another encode,
+ * with other bytes.
  */
 export const PREVIEW_STALL_MS = 2000;
 
@@ -194,22 +204,55 @@ export function clipPlayLimitSeconds(
 }
 
 /**
- * The HTTP status in what the player says of a failed load, or null when it
- * names none (a connection that broke off, a file it could not read). The
- * player writes media3's "Response code: 404" into its message.
+ * The HTTP status of a load the player says has failed, or null when there
+ * is none (a connection that broke off, a file it could not read). The
+ * patched player names it (`httpStatus`); failing that, it is read from
+ * the message, where media3 writes "Response code: 404".
  */
 export function clipErrorStatus(
   message: string | null | undefined,
+  httpStatus?: number | null,
 ): number | null {
+  if (typeof httpStatus === "number" && httpStatus >= 100 && httpStatus < 600) {
+    return httpStatus;
+  }
   const match = message?.match(/Response code: (\d{3})\b/);
   return match ? Number(match[1]) : null;
 }
 
 /**
+ * How long a busy server is left alone: what its `Retry-After` header asks
+ * (a number of seconds, or a date), kept within the bounds above, or the
+ * usual wait when there is no header that can be read.
+ */
+export function clipBusyWaitMs(
+  retryAfter: string | null | undefined,
+  now: number,
+): number {
+  const text = retryAfter?.trim();
+  if (!text) return PREVIEW_BUSY_WAIT_MS;
+  let asked: number;
+  if (/^\d+$/.test(text)) {
+    asked = Number(text) * 1000;
+  } else {
+    // An HTTP date names a month and a time of day. Anything else ("-5",
+    // "1.5") is not one, though the date parser would make a date of it.
+    const dated = /[A-Za-z]{3}/.test(text) && /\d{1,2}:\d{2}/.test(text);
+    const at = dated ? Date.parse(text) : NaN;
+    if (Number.isNaN(at)) return PREVIEW_BUSY_WAIT_MS;
+    asked = at - now;
+  }
+  return Math.min(
+    PREVIEW_BUSY_MAX_WAIT_MS,
+    Math.max(PREVIEW_BUSY_MIN_WAIT_MS, asked),
+  );
+}
+
+/**
  * What a failed clip means for the next ask:
  *
- * - `busy` (`429`): the server has no room. It is asked for no clip for a
- *   while;
+ * - `busy` (`429`): the server has no room. It is asked for no clip for as
+ *   long as it says (clipBusyWaitMs);
  * - `refused` (`400`, `404`, `422`, `501`, and any other answer that says
  *   the request itself is wrong): that episode is not asked for again while
  *   the app runs;

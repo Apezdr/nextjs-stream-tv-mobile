@@ -296,11 +296,21 @@ const rest = async (root: ReactTestInstance, episodeNumber: number) => {
 const firstPicture = () => act(() => mockClipView.onFirstFrameRender?.());
 const report = (player: MockPlayer, event: string, payload: unknown) =>
   act(() => player.emit(event, payload));
-const refuses = (player: MockPlayer, status: number) =>
+/**
+ * The player's error for a request the server refused. The patched player
+ * names the status and passes `Retry-After` on; `named: false` is a player
+ * that only writes the status into its message.
+ */
+const refuses = (
+  player: MockPlayer,
+  status: number,
+  { retryAfter = null as string | null, named = true } = {},
+) =>
   report(player, "statusChange", {
     status: "error",
     error: {
       message: `A playback exception has occurred: Source error [ERROR_CODE_IO_BAD_HTTP_STATUS] InvalidResponseCodeException: Response code: ${status}`,
+      ...(named ? { httpStatus: status, retryAfter } : {}),
     },
   });
 
@@ -343,9 +353,12 @@ describe("the episode picker's preview", () => {
     expect(marks(open().root, "preview-stage")).toEqual([]);
   });
 
-  it("makes the clip's player with no media session", () => {
+  it("makes the clip's player with no media session, and to ask for a clip once", () => {
     const { clip } = open();
-    expect(clip().options).toEqual({ hasMediaSession: false });
+    expect(clip().options).toEqual({
+      hasMediaSession: false,
+      retriesFailedLoads: false,
+    });
     expect(clip().volume).toBe(0);
     expect(clip().loop).toBe(false);
   });
@@ -633,6 +646,35 @@ describe("the episode picker's preview", () => {
     // The episode it was busy for is asked for again as well.
     await rest(root, 4);
     expect(last(clip().sources)).toBe(`${clipAddress(4)}&start=15&end=30`);
+  });
+
+  it("leaves a busy server alone for as long as it asks", async () => {
+    const { root, clip } = open();
+    await rest(root, 4);
+    refuses(clip(), 429, { retryAfter: "5" });
+    const asked = clip().sources.length;
+
+    // 4.5 s on: still left alone.
+    wait(4_000);
+    await rest(root, 5);
+    expect(clip().sources).toHaveLength(asked);
+
+    // 5 s have passed: asked again, long before the usual 30 s.
+    wait(500);
+    await rest(root, 4);
+    expect(last(clip().sources)).toBe(`${clipAddress(4)}&start=15&end=30`);
+  });
+
+  it("still reads a refusal from a player that only writes the status in its message", async () => {
+    const { root, clip } = open();
+    await rest(root, 4);
+    refuses(clip(), 404, { named: false });
+    await rest(root, 5);
+    const asked = clip().sources.length;
+    focus(root, 4);
+    wait(PREVIEW_REST_MS + PREVIEW_PATIENCE_MS);
+    await settle();
+    expect(clip().sources).toHaveLength(asked + 1); // the emptying alone
   });
 
   it("remembers nothing of a clip that broke off", async () => {

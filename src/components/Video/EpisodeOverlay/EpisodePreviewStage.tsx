@@ -75,6 +75,7 @@ import {
   PREVIEW_REST_MS,
   PREVIEW_STALL_MS,
   type PreviewClip,
+  clipBusyWaitMs,
   clipErrorStatus,
   clipPlayLimitSeconds,
   clipVerdict,
@@ -116,7 +117,18 @@ export interface EpisodePreviewStageProps {
 
 // See the note at the top of this file. Never give this player a session,
 // and never use these options for a player that is alone on screen.
-const PREVIEW_PLAYER_OPTIONS = { hasMediaSession: false };
+//
+// A clip is asked for once (`retriesFailedLoads: false`, the same patch).
+// Left to itself the player asks a refused request again three times before
+// it says anything, and goes on from a broken connection with a `Range`
+// request. The servers count each request against the viewer, a clip that
+// is being made has no ranges, and what a refusal means for the next ask
+// (previewMemory) should be known at once. The player's error then carries
+// the server's status and its `Retry-After`.
+const PREVIEW_PLAYER_OPTIONS = {
+  hasMediaSession: false,
+  retriesFailedLoads: false,
+};
 
 // One line for each thing a clip does, a few for each card rested on: what
 // a device run is read from (`adb logcat -s ReactNativeJS`). No address is
@@ -504,21 +516,29 @@ const EpisodePreviewStage = memo(
             // What the server said decides what is asked next: a busy
             // server is left alone for a while, a refused episode for good.
             const planned = clip.current;
-            const answer = clipErrorStatus(error.message);
+            const answer = clipErrorStatus(error.message, error.httpStatus);
             const verdict = clipVerdict(answer);
-            log(`clip failed: ${answer ?? "no status"} (${verdict})`);
-            if (planned && verdict === "busy") {
-              previewMemory.busy(planned.clipBaseURL, Date.now());
-            } else if (planned && verdict === "refused") {
-              previewMemory.refuse(planned.clipBaseURL);
+            if (verdict === "busy") {
+              const now = Date.now();
+              const waitMs = clipBusyWaitMs(error.retryAfter, now);
+              log(
+                `clip failed: ${answer} (busy: left alone ${Math.round(waitMs / 1000)} s)`,
+              );
+              if (planned) previewMemory.busy(planned.clipBaseURL, now, waitMs);
+            } else {
+              log(`clip failed: ${answer ?? "no status"} (${verdict})`);
+              if (planned && verdict === "refused") {
+                previewMemory.refuse(planned.clipBaseURL);
+              }
             }
             dropClip("failed");
             return;
           }
           if (!shown.current) return;
-          // A clip on screen that stands still is ended: a connection that
-          // broke off is not picked up part of the way through. (The player
-          // reports `readyToPlay` again each time it goes on.)
+          // A clip on screen that stands still is ended: a server that
+          // stopped sending. (A connection that broke off is the error
+          // above, once what arrived has played. The player reports
+          // `readyToPlay` again each time it goes on.)
           if (status === "loading") {
             if (stall.current) return;
             const mine = run.current;
