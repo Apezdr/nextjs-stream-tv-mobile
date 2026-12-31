@@ -741,7 +741,7 @@ index 0000000..09e55b1
 +  }
 +}
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
-index 8bae522..1687e63 100644
+index 8bae522..7cbceff 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/player/VideoPlayer.kt
 @@ -2,6 +2,7 @@ package expo.modules.video.player
@@ -783,7 +783,7 @@ index 8bae522..1687e63 100644
        playerBuilderOptions?.seekBackwardIncrement?.let {
          setSeekBackIncrementMs((it).toLong(DurationUnit.MILLISECONDS).coerceIn(1, 999_000))
        }
-@@ -88,7 +97,29 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -88,7 +97,38 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
  
    internal val firstFrameEventGenerator: FirstFrameEventGenerator
    val serviceConnection = PlaybackServiceConnection(WeakReference(this), appContext)
@@ -806,6 +806,15 @@ index 8bae522..1687e63 100644
 +  // Not for a player that is alone on screen: an app with no session at all loses the
 +  // remote's play/pause key to another app (see RefuseCommandsCallback).
 +  val hasMediaSession: Boolean = playerBuilderOptions?.hasMediaSession ?: true
++  // False for a player whose every request must be made once, such as a preview of a clip
++  // that a server makes to order. Left to itself media3 makes a request that failed again,
++  // three times over the next seconds, before it reports the failure, and goes on from where
++  // a connection broke with a Range request. For such a clip each of those is wrong: the
++  // server counts every request against the viewer, a refusal should be heard at once, and
++  // a clip that is still being made cannot be asked for in ranges. With `false` the first
++  // failure is the player's error (see NoRetryLoadErrorHandlingPolicy), and that error says
++  // what the server answered (PlaybackError.httpStatus, retryAfter).
++  val retriesFailedLoads: Boolean = playerBuilderOptions?.retriesFailedLoads ?: true
 +  var mediaSession: MediaSession? = if (hasMediaSession) {
 +    buildBasicMediaSession(context, player, acceptsMediaCommands)
 +  } else {
@@ -814,7 +823,7 @@ index 8bae522..1687e63 100644
    val intervalUpdateClock = IntervalUpdateClock(this)
  
    var playing by IgnoreSameSet(false) { new, old ->
-@@ -128,9 +159,16 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -128,9 +168,16 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
    var duration = 0f
    var isLive = false
  
@@ -831,7 +840,7 @@ index 8bae522..1687e63 100644
      }
      userVolume = volume
      sendEvent(PlayerEvent.VolumeChanged(new, old))
-@@ -208,9 +246,18 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -208,9 +255,18 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
      private set(value) {
        val old = field
        field = value
@@ -851,7 +860,7 @@ index 8bae522..1687e63 100644
    var seekTolerance: SeekTolerance = SeekTolerance()
      set(value) {
        field = value
-@@ -237,6 +284,11 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -237,6 +293,11 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
        this@VideoPlayer.playing = isPlaying
      }
  
@@ -863,7 +872,7 @@ index 8bae522..1687e63 100644
      override fun onTracksChanged(tracks: Tracks) {
        val oldSubtitleTracks = ArrayList(subtitles.availableSubtitleTracks)
        val oldAudioTracks = ArrayList(audioTracks.availableAudioTracks)
-@@ -252,6 +304,7 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -252,6 +313,7 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
        val newCurrentAudioTrack = audioTracks.currentAudioTrack
        val hlsManifest = player.currentManifest as? HlsManifest
        availableVideoTracks = tracks.toVideoTracks(hlsManifest)
@@ -871,7 +880,7 @@ index 8bae522..1687e63 100644
        refreshPlaybackInfo()
  
        if (isLoadingNewSource) {
-@@ -319,7 +372,16 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -319,7 +381,16 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
      }
  
      override fun onVolumeChanged(volume: Float) {
@@ -889,7 +898,7 @@ index 8bae522..1687e63 100644
          this@VideoPlayer.volume = volume
        }
      }
-@@ -342,12 +404,70 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -342,12 +413,70 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
    }
  
    private val analyticsListener = object : AnalyticsListener {
@@ -961,7 +970,7 @@ index 8bae522..1687e63 100644
    init {
      player.addListener(playerListener)
      player.addAnalyticsListener(analyticsListener)
-@@ -374,7 +494,7 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -374,7 +503,7 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
        appContext?.reactContext?.unbindService(serviceConnection)
      }
      serviceConnection.playbackServiceBinder?.service?.unregisterPlayer(player)
@@ -970,7 +979,7 @@ index 8bae522..1687e63 100644
  
      VideoManager.unregisterVideoPlayer(this@VideoPlayer)
  
-@@ -412,24 +532,48 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -412,24 +541,48 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
  
    fun prepare() {
      availableVideoTracks = listOf()
@@ -979,7 +988,8 @@ index 8bae522..1687e63 100644
      currentVideoTrack = null
  
      val newSource = uncommittedSource
-     val mediaSource = newSource?.toMediaSource(context)
+-    val mediaSource = newSource?.toMediaSource(context)
++    val mediaSource = newSource?.toMediaSource(context, retriesFailedLoads)
  
      mediaSource?.let {
 +      applyTrackSelectionPolicy(newSource)
@@ -1020,7 +1030,7 @@ index 8bae522..1687e63 100644
    private fun applyPitchCorrection(playbackParameters: PlaybackParameters): PlaybackParameters {
      val speed = playbackParameters.speed
      val pitch = if (preservesPitch) 1f else speed
-@@ -482,6 +626,12 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -482,6 +635,12 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
    }
  
    private fun startPlaybackService(): Boolean {
@@ -1033,7 +1043,7 @@ index 8bae522..1687e63 100644
      if (serviceConnection.playbackServiceBinder?.service != null) {
        // PlaybackService already running.
        return true
-@@ -572,27 +722,36 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
+@@ -572,27 +731,36 @@ class VideoPlayer(val context: Context, appContext: AppContext, source: VideoSou
  // Extension functions
  
  @OptIn(UnstableApi::class)
@@ -1238,12 +1248,59 @@ index cbe1e59..e413b85 100644
        formatsToGroups[it]?.let { subtitlePair ->
          val override = TrackSelectionOverride(subtitlePair.first, subtitlePair.second)
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlaybackError.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlaybackError.kt
-index 005844f..c6add5b 100644
+index 005844f..262c643 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlaybackError.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlaybackError.kt
-@@ -14,7 +14,21 @@ class PlaybackError(
+@@ -1,6 +1,7 @@
+ package expo.modules.video.records
+ 
+ import androidx.media3.common.PlaybackException
++import androidx.media3.datasource.HttpDataSource
+ import expo.modules.kotlin.records.Field
+ import expo.modules.kotlin.records.Record
+ import java.io.Serializable
+@@ -8,13 +9,58 @@ import expo.modules.kotlin.types.OptimizedRecord
+ 
+ @OptimizedRecord
+ class PlaybackError(
+-  @Field var message: String? = null
++  @Field var message: String? = null,
++  // What the server answered, when the error is a request it refused: the status, and the
++  // `Retry-After` header as it was sent (seconds or a date). Null for every other error.
++  @Field var httpStatus: Int? = null,
++  @Field var retryAfter: String? = null
+ ) : Record, Serializable {
+-  constructor(exception: PlaybackException) : this(errorMessageFromException(exception))
++  constructor(exception: PlaybackException) : this(
++    errorMessageFromException(exception),
++    refusalFromException(exception)?.responseCode,
++    refusalFromException(exception)?.let { retryAfterOf(it) }
++  )
  
    companion object {
++    // The refused request behind the error, if that is what it is. It is the error's cause,
++    // or further down when a data source wrapped it.
++    private fun refusalFromException(exception: PlaybackException): HttpDataSource.InvalidResponseCodeException? {
++      var cause: Throwable? = exception.cause
++      var depth = 0
++      while (cause != null && depth < 8) {
++        if (cause is HttpDataSource.InvalidResponseCodeException) return cause
++        cause = cause.cause
++        depth += 1
++      }
++      return null
++    }
++
++    // Header names arrive in whatever case the HTTP stack keeps them in.
++    private fun retryAfterOf(refusal: HttpDataSource.InvalidResponseCodeException): String? {
++      for ((name, values) in refusal.headerFields) {
++        if (name.equals("Retry-After", ignoreCase = true)) {
++          return values.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
++        }
++      }
++      return null
++    }
++
      private fun errorMessageFromException(exception: PlaybackException): String {
 -      val reason = "${exception.localizedMessage} ${exception.cause?.localizedMessage ?: ""}"
 +      // Name the error code and the cause's class as well as its message:
@@ -1265,10 +1322,10 @@ index 005844f..c6add5b 100644
      }
    }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlayerBuilderOptions.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlayerBuilderOptions.kt
-index b1e6eee..2fa6bb3 100644
+index b1e6eee..3cddbc9 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlayerBuilderOptions.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/PlayerBuilderOptions.kt
-@@ -11,5 +11,10 @@ import expo.modules.kotlin.types.OptimizedRecord
+@@ -11,5 +11,12 @@ import expo.modules.kotlin.types.OptimizedRecord
  @OptimizedRecord
  class PlayerBuilderOptions(
    @Field var seekBackwardIncrement: Duration? = null,
@@ -1278,7 +1335,9 @@ index b1e6eee..2fa6bb3 100644
 +  // See RefuseCommandsCallback in MediaSessionUtils.
 +  @Field var acceptsMediaCommands: Boolean? = null,
 +  // Whether the player has a media session at all. See VideoPlayer.hasMediaSession.
-+  @Field var hasMediaSession: Boolean? = null
++  @Field var hasMediaSession: Boolean? = null,
++  // Whether a request that failed is made again. See VideoPlayer.retriesFailedLoads.
++  @Field var retriesFailedLoads: Boolean? = null
  ) : Record, Serializable
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/Tracks.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/Tracks.kt
 index 28afe31..aa5c8e9 100644
@@ -1340,7 +1399,7 @@ index 28afe31..aa5c8e9 100644
        val mimeType = format.sampleMimeType
        val averageBitrate = format.averageBitrate.takeIf { it != Format.NO_VALUE }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoSource.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoSource.kt
-index b0bfb49..7b36d25 100644
+index b0bfb49..c1636b5 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoSource.kt
 +++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/records/VideoSource.kt
 @@ -28,7 +28,14 @@ class VideoSource(
@@ -1359,6 +1418,78 @@ index b0bfb49..7b36d25 100644
  ) : Record, Serializable {
    private fun toMediaId(): String {
      return "uri:${this.uri}" +
+@@ -44,9 +51,9 @@ class VideoSource(
+       "ContentType:${this.contentType.value}"
+   }
+ 
+-  fun toMediaSource(context: Context): MediaSource? {
++  fun toMediaSource(context: Context, retriesFailedLoads: Boolean = true): MediaSource? {
+     this.uri ?: return null
+-    return buildExpoVideoMediaSource(context, this)
++    return buildExpoVideoMediaSource(context, this, retriesFailedLoads)
+   }
+ 
+   fun toMediaItem(context: Context) = MediaItem
+diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
+index 460fb7b..96e60e9 100644
+--- a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
++++ b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/DataSourceUtils.kt
+@@ -11,6 +11,9 @@ import androidx.media3.datasource.cache.CacheDataSource
+ import androidx.media3.datasource.okhttp.OkHttpDataSource
+ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+ import androidx.media3.exoplayer.source.MediaSource
++import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
++import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
++import androidx.media3.common.C
+ import expo.modules.video.records.VideoSource
+ import expo.modules.video.managers.VideoManager
+ import okhttp3.OkHttpClient
+@@ -53,18 +56,41 @@ fun buildCacheDataSourceFactory(context: Context, videoSource: VideoSource): Dat
+   }
+ }
+ 
+-fun buildMediaSourceFactory(context: Context, dataSourceFactory: DataSource.Factory): MediaSource.Factory {
+-  return DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
++/**
++ * For a player made with `retriesFailedLoads: false`: a load that fails is not tried again.
++ * The default policy makes the request again at once, after 1 s and after 2 s (more for a
++ * file that has no length) and only then lets the player report the error; after a connection
++ * that broke it goes on with a Range request. Here the first failure is fatal, so the player
++ * reports it as soon as it has nothing left to play: at once for a request that was refused,
++ * and at the end of what arrived for a connection that broke.
++ */
++@OptIn(UnstableApi::class)
++class NoRetryLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy(0) {
++  override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long = C.TIME_UNSET
++  override fun getMinimumLoadableRetryCount(dataType: Int): Int = 0
++}
++
++@OptIn(UnstableApi::class)
++fun buildMediaSourceFactory(
++  context: Context,
++  dataSourceFactory: DataSource.Factory,
++  retriesFailedLoads: Boolean = true
++): MediaSource.Factory {
++  val factory = DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory)
++  if (!retriesFailedLoads) {
++    factory.setLoadErrorHandlingPolicy(NoRetryLoadErrorHandlingPolicy())
++  }
++  return factory
+ }
+ 
+ @OptIn(UnstableApi::class)
+-fun buildExpoVideoMediaSource(context: Context, videoSource: VideoSource): MediaSource {
++fun buildExpoVideoMediaSource(context: Context, videoSource: VideoSource, retriesFailedLoads: Boolean = true): MediaSource {
+   val dataSourceFactory = if (videoSource.useCaching) {
+     buildCacheDataSourceFactory(context, videoSource)
+   } else {
+     buildBaseDataSourceFactory(context, videoSource)
+   }
+-  val mediaSourceFactory = buildMediaSourceFactory(context, dataSourceFactory)
++  val mediaSourceFactory = buildMediaSourceFactory(context, dataSourceFactory, retriesFailedLoads)
+   val mediaItem = videoSource.toMediaItem(context)
+   return mediaSourceFactory.createMediaSource(mediaItem)
+ }
 diff --git a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/MediaSessionUtils.kt b/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/MediaSessionUtils.kt
 index b69e694..0ba2728 100644
 --- a/node_modules/expo-video/android/src/main/java/expo/modules/video/utils/MediaSessionUtils.kt
@@ -1460,7 +1591,7 @@ index cdfea8e..657d5ce 100644
    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPictureInPictureSupported(activity)) {
      val paramsBuilder = PictureInPictureParams.Builder()
 diff --git a/node_modules/expo-video/build/VideoPlayer.types.d.ts b/node_modules/expo-video/build/VideoPlayer.types.d.ts
-index 8acf5e5..00c4711 100644
+index 8acf5e5..b78ad4d 100644
 --- a/node_modules/expo-video/build/VideoPlayer.types.d.ts
 +++ b/node_modules/expo-video/build/VideoPlayer.types.d.ts
 @@ -159,11 +159,22 @@ export declare class VideoPlayer extends SharedObject<VideoPlayerEvents> {
@@ -1486,7 +1617,7 @@ index 8acf5e5..00c4711 100644
      /**
       * An array of audio tracks available for the current video.
       *
-@@ -343,6 +354,18 @@ export type VideoSourceObject = {
+@@ -343,12 +354,34 @@ export type VideoSourceObject = {
       * @platform ios
       */
      contentType?: ContentType;
@@ -1505,7 +1636,23 @@ index 8acf5e5..00c4711 100644
  };
  /**
   * Contains information about any errors that the player encountered during the playback
-@@ -624,6 +647,21 @@ export type AudioTrack = {
+  */
+ export type PlayerError = {
+     message: string;
++    /**
++     * The status the server answered with, when the error is a request it refused.
++     * @platform android
++     */
++    httpStatus?: number | null;
++    /**
++     * That answer's `Retry-After` header as it was sent: a number of seconds or a date.
++     * @platform android
++     */
++    retryAfter?: string | null;
+ };
+ /**
+  * Contains information that will be displayed in the now playing notification when the video is playing.
+@@ -624,6 +657,21 @@ export type AudioTrack = {
       * @platform ios
       */
      autoSelect?: boolean;
@@ -1527,7 +1674,7 @@ index 8acf5e5..00c4711 100644
  };
  /**
   * Determines the time that the actual position seeked to may precede or exceed the requested seek position.
-@@ -718,6 +756,32 @@ export type PlayerBuilderOptions = {
+@@ -718,6 +766,44 @@ export type PlayerBuilderOptions = {
       * @platform android
       */
      seekForwardIncrement?: number;
@@ -1557,6 +1704,18 @@ index 8acf5e5..00c4711 100644
 +     * @platform android
 +     */
 +    hasMediaSession?: boolean;
++    /**
++     * Whether a request that failed is made again before the player reports the error. Left
++     * to itself the player repeats a failed request three times over the next seconds, and
++     * goes on from where a connection broke with a `Range` request. `false` is for a short
++     * clip that a server makes to order and that must be asked for once: the first failure
++     * is the player's error, at once for a request the server refused, and at the end of what
++     * arrived for a connection that broke. The error then says what the server answered
++     * (`PlayerError.httpStatus`, `PlayerError.retryAfter`).
++     * @default true
++     * @platform android
++     */
++    retriesFailedLoads?: boolean;
  };
  /**
   * Specifies the dynamic range of the video content.
