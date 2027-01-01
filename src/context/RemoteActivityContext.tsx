@@ -26,6 +26,13 @@ interface RemoteActivityContextType {
    * press for interest in its own controls.
    */
   clearActivity: () => void;
+  /**
+   * A key was pressed that the remote does not report here: BACK, which a
+   * window of its own (a Modal) takes natively. It counts as activity, and
+   * as the last key pressed: a settleActivity that follows must not take an
+   * OK pressed before it for the key that started the video.
+   */
+  noteKeyPress: (key: string) => void;
   startContinuousActivity: () => void; // New: for hold/seek
   stopContinuousActivity: () => void; // New: when releasing
   registerPlayPauseHandler: (handler: () => void) => void;
@@ -147,6 +154,14 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
       quietAfter(delayMs);
     },
     [quietAfter],
+  );
+
+  const noteKeyPress = useCallback(
+    (key: string) => {
+      lastKeyRef.current = key;
+      resetActivityTimer();
+    },
+    [resetActivityTimer],
   );
 
   const clearActivity = useCallback(() => {
@@ -331,6 +346,7 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
       resetActivityTimer,
       settleActivity,
       clearActivity,
+      noteKeyPress,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,
@@ -344,6 +360,7 @@ export const RemoteActivityProvider: React.FC<RemoteActivityProviderProps> = ({
       resetActivityTimer,
       settleActivity,
       clearActivity,
+      noteKeyPress,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,

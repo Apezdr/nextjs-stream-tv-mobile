@@ -17,6 +17,19 @@ jest.mock("@/src/components/common/OptimizedImage", () => {
 jest.mock("@/src/data/services/contentService", () => ({
   contentService: { getTVMediaDetails: jest.fn() },
 }));
+// The overlay's preview plays through the video library, which needs a
+// device. None of these tests hands the overlay a player to preview with
+// (EpisodePreview.test.tsx does), so nothing of it is used here.
+jest.mock("expo-video", () => ({
+  useVideoPlayer: () => null,
+  VideoView: () => null,
+}));
+// The preview's switch is kept on the device.
+jest.mock("@react-native-async-storage/async-storage", () =>
+  jest.requireActual(
+    "@react-native-async-storage/async-storage/jest/async-storage-mock",
+  ),
+);
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";

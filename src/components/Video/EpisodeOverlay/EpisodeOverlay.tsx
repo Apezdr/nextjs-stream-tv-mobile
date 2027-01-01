@@ -35,7 +35,14 @@
 //
 // The gradient the band is read against is not drawn here. It is the
 // player's, under the captions (PlayerScrim, mode `episodes`).
+//
+// Given the watch page's player, and with previews switched on in Settings,
+// the overlay previews the episode in focus: a stage behind the band
+// (EpisodePreviewStage), which pauses the episode that is playing while it
+// is up. The overlay tells it how the viewer leaves (`leaving`), which
+// decides whether that episode goes on.
 import { Ionicons } from "@expo/vector-icons";
+import type { VideoPlayer } from "expo-video";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
@@ -49,6 +56,9 @@ import {
 
 import { PANEL_COLORS } from "../PlayerPanel/PanelRow";
 
+import EpisodePreviewStage, {
+  type PreviewLeaving,
+} from "./EpisodePreviewStage";
 import EpisodeRow, {
   EPISODE_ROW_HEIGHT,
   EPISODE_ROW_MOVE_MS,
@@ -58,6 +68,7 @@ import SeasonStrip from "./SeasonStrip";
 
 import { useSeasonEpisodes } from "@/src/data/hooks/queries/useSeasonEpisodes";
 import type { TVDeviceEpisode } from "@/src/data/types/content.types";
+import { useEpisodePreviewsEnabled } from "@/src/stores/previewPreferencesStore";
 import {
   EPISODE_BAND_BOTTOM,
   EPISODE_BAND_TOP,
@@ -79,6 +90,7 @@ import {
   seasonLabel,
   seasonUnavailableLine,
 } from "@/src/utils/episodeOverlay";
+import { pausedLine } from "@/src/utils/episodePreview";
 
 export { EPISODE_ROW_MOVE_MS };
 
@@ -104,12 +116,28 @@ export interface EpisodeOverlayProps {
   seasons?: readonly number[] | null;
   /**
    * OK on a card. The player decides what choosing it does. An episode of
-   * a season that is not the one playing comes with that season.
+   * a season that is not the one playing comes with that season. `false`
+   * says the choice was not taken (a switch is already under way), and the
+   * overlay stays as it is.
    */
-  onSelect: (episode: TVDeviceEpisode, choice?: EpisodeSeasonChoice) => void;
+  onSelect: (
+    episode: TVDeviceEpisode,
+    choice?: EpisodeSeasonChoice,
+  ) => boolean | void;
+  /** BACK was pressed: the overlay is to close. Called for that key only. */
   onClose: () => void;
   /** The viewer did something in the overlay. */
   onActivity?: () => void;
+  /**
+   * The watch page's player. With it, the episode in focus is previewed
+   * (EpisodePreviewStage), unless previews are switched off in Settings.
+   */
+  previewPlayer?: VideoPlayer | null;
+  /**
+   * The preview has paused the episode (true), or the viewer has started
+   * it again on its own card (false). See usePreviewHold.
+   */
+  onPreviewHold?: (held: boolean) => void;
 }
 
 /** Cards without a picture or a name, in the row's place while it loads. */
@@ -125,8 +153,11 @@ const OpenOverlay = ({
   onSelect,
   onClose,
   onActivity,
+  previewPlayer = null,
+  onPreviewHold,
 }: EpisodeOverlayProps) => {
   const { width: viewport } = useWindowDimensions();
+  const previewsOn = useEpisodePreviewsEnabled();
 
   const tabs = useMemo(
     () => (showId ? overlaySeasons(seasons, seasonNumber) : []),
@@ -211,6 +242,11 @@ const OpenOverlay = ({
     [onActivity],
   );
 
+  // How the viewer leaves, for the preview: it decides whether the episode
+  // the preview paused goes on (see EpisodePreviewStage). Left null when
+  // something else closes the overlay.
+  const leaving = useRef<PreviewLeaving>(null);
+
   const handleCardPress = useCallback(
     (index: number) => {
       onActivity?.();
@@ -218,11 +254,26 @@ const OpenOverlay = ({
       const episode = list?.[index];
       if (!list || !episode) return;
       const season = shownSeasonRef.current;
-      if (season == null || season === seasonNumber) onSelect(episode);
-      else onSelect(episode, { seasonNumber: season, episodes: list });
+      const ofPlayingSeason = season == null || season === seasonNumber;
+      if (ofPlayingSeason && episode.episodeNumber === playingEpisodeNumber) {
+        // The episode that is playing is only returned to.
+        leaving.current = "back";
+        onSelect(episode);
+        return;
+      }
+      leaving.current = "chosen";
+      const taken = ofPlayingSeason
+        ? onSelect(episode)
+        : onSelect(episode, { seasonNumber: season, episodes: list });
+      if (taken === false) leaving.current = null;
     },
-    [onActivity, onSelect, seasonNumber],
+    [onActivity, onSelect, seasonNumber, playingEpisodeNumber],
   );
+
+  const handleBack = useCallback(() => {
+    leaving.current = "back";
+    onClose();
+  }, [onClose]);
 
   const handleSeasonFocus = useCallback(
     (season: number) => {
@@ -241,6 +292,16 @@ const OpenOverlay = ({
   }, [onActivity]);
 
   const inFocus = shown?.[Math.min(focusIndex, count - 1)];
+  // What is paused under a preview, with its season where the row may be
+  // showing another.
+  const pausedUnderPreview = useMemo(() => {
+    const playing = episodes.find(
+      (episode) => episode.episodeNumber === playingEpisodeNumber,
+    );
+    return playing
+      ? pausedLine(playing, hasSeasons ? seasonNumber : null)
+      : null;
+  }, [episodes, playingEpisodeNumber, hasSeasons, seasonNumber]);
   const season = seasonLabel(shownSeason);
   const length = inFocus ? formatEpisodeLength(inFocus.duration) : null;
   const action = inFocus
@@ -253,7 +314,7 @@ const OpenOverlay = ({
     : null;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible transparent animationType="fade" onRequestClose={handleBack}>
       <TVFocusGuideView
         trapFocusUp
         trapFocusDown
@@ -261,6 +322,21 @@ const OpenOverlay = ({
         trapFocusRight
         style={styles.window}
       >
+        {/* The preview's stage, behind the band. It takes no focus. */}
+        {previewPlayer && previewsOn ? (
+          <EpisodePreviewStage
+            episode={!onSeasons && inFocus ? inFocus : null}
+            seasonNumber={shownSeason}
+            onPlayingCard={
+              showsPlayingSeason &&
+              inFocus?.episodeNumber === playingEpisodeNumber
+            }
+            episodePlayer={previewPlayer}
+            pausedLine={pausedUnderPreview}
+            leaving={leaving}
+            onHold={onPreviewHold}
+          />
+        ) : null}
         <View style={styles.band} testID="episode-overlay">
           <View style={styles.meta}>
             <View style={styles.line}>

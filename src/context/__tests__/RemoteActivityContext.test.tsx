@@ -261,4 +261,39 @@ describe("RemoteActivityProvider", () => {
       expect(remote.isRemoteActive).toBe(true);
     });
   });
+
+  describe("noteKeyPress", () => {
+    // BACK in a window of its own is not reported with the other keys.
+    it("counts as activity, with the usual wait", () => {
+      wait(USUAL_WAIT_MS);
+      act(() => remote.noteKeyPress("back"));
+      expect(remote.isRemoteActive).toBe(true);
+      wait(USUAL_WAIT_MS - 1);
+      expect(remote.isRemoteActive).toBe(true);
+      wait(1);
+      expect(remote.isRemoteActive).toBe(false);
+    });
+
+    it("is the last key pressed: an OK before it did not start the video", () => {
+      // OK on a season's tab, a preview, then BACK: the episode goes on.
+      press("select");
+      wait(2000);
+      act(() => remote.noteKeyPress("back"));
+      act(() => remote.settleActivity(1000));
+      wait(1000);
+      expect(remote.isRemoteActive).toBe(true);
+      wait(USUAL_WAIT_MS - 1000);
+      expect(remote.isRemoteActive).toBe(false);
+    });
+
+    it("without it, that OK is taken for the key that started the video", () => {
+      // What the controls did before BACK was told: gone after a second.
+      press("select");
+      wait(2000);
+      act(() => remote.resetActivityTimer());
+      act(() => remote.settleActivity(1000));
+      wait(1000);
+      expect(remote.isRemoteActive).toBe(false);
+    });
+  });
 });
