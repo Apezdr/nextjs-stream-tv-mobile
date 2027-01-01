@@ -60,6 +60,7 @@ import {
   usePauseDim,
   usePauseIdleStage,
   usePauseResume,
+  usePreviewHold,
 } from "@/src/hooks/usePauseDim";
 import { usePlayerLength } from "@/src/hooks/usePlayerLength";
 import { usePlayerOpening } from "@/src/hooks/usePlayerOpening";
@@ -233,6 +234,7 @@ const StandaloneVideoControls = memo(
       resetActivityTimer,
       settleActivity,
       clearActivity,
+      noteKeyPress,
       startContinuousActivity,
       stopContinuousActivity,
       registerPlayPauseHandler,
@@ -446,6 +448,17 @@ const StandaloneVideoControls = memo(
       setEpisodesOpen(false);
       resetActivityTimer();
     }, [resetActivityTimer]);
+    // BACK closed it. The remote does not report that key here, so the last
+    // key it did report may be an OK from before (on a season's tab, or the
+    // one that opened the overlay). When a preview had paused the episode,
+    // the episode goes on now, and that OK would be taken for the press
+    // that started it: the controls went after a second, or after five,
+    // by what was pressed before BACK. BACK is the last key, and it did not
+    // start the video: the controls keep the usual wait.
+    const backFromEpisodes = useCallback(() => {
+      setEpisodesOpen(false);
+      noteKeyPress("back");
+    }, [noteKeyPress]);
 
     // The panel and the overlay are windows of their own and would stay over
     // whatever screen covers the player (the screensaver), so they close
@@ -522,7 +535,17 @@ const StandaloneVideoControls = memo(
     // rebuffer. A pause left alone goes through stages, and at the last the
     // controls are put away with the picture almost dark.
     const pauseDimmed = usePauseDim({ isPlaying, status, isEpisodeSwitching });
-    const idleStage = usePauseIdleStage(pauseDimmed, remoteActive);
+    // An episode that a preview paused in the episode overlay is not one
+    // the viewer left: it is not darkened and its pause is not timed, for
+    // as long as the overlay is open (usePreviewHold). It still ends as a
+    // pause does when the episode goes on: `pauseDimmed` is what the resume
+    // and the title's linger are told.
+    const [previewHeld, setPreviewHeld] = usePreviewHold(
+      episodesOpen,
+      isPlaying,
+    );
+    const pauseShown = pauseDimmed && !previewHeld;
+    const idleStage = usePauseIdleStage(pauseShown, remoteActive);
     // Pressing play is the end of what the remote was picked up for: the
     // controls go about a second later, not after the usual five. Another
     // key press in that second keeps them, as any key press does.
@@ -672,7 +695,7 @@ const StandaloneVideoControls = memo(
       controlsVisible,
       panelOpen,
       episodesOpen: episodesShown,
-      paused: pauseDimmed,
+      paused: pauseShown,
       idleStage,
       titleLingering,
     });
@@ -940,18 +963,21 @@ const StandaloneVideoControls = memo(
     // deferred past the overlay's dismissal, so the focus the platform
     // restores to this window does not undo it. A card of another season
     // comes with that season (`choice`), and is never the one playing.
+    // It answers whether the episode was switched to: the overlay's preview
+    // leaves the episode it paused alone only for a switch.
     const handleEpisodeChoice = useCallback(
       (episode: TVDeviceEpisode, choice?: EpisodeSeasonChoice) => {
         if (!choice && episode.episodeNumber === playingEpisodeNumber) {
           closeEpisodes();
-          return;
+          return false;
         }
-        if (isEpisodeSwitching || !onEpisodeSelect) return;
+        if (isEpisodeSwitching || !onEpisodeSelect) return false;
         closeEpisodes();
         onEpisodeSelect(episode, choice);
         requestAnimationFrame(() => {
           seekBarRef.current?.focus();
         });
+        return true;
       },
       [
         playingEpisodeNumber,
@@ -1554,8 +1580,10 @@ const StandaloneVideoControls = memo(
           showId={showId}
           seasons={seasons}
           onSelect={handleEpisodeChoice}
-          onClose={closeEpisodes}
+          onClose={backFromEpisodes}
           onActivity={resetActivityTimer}
+          previewPlayer={player}
+          onPreviewHold={setPreviewHeld}
         />
       </View>
     );

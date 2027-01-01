@@ -663,6 +663,7 @@ Also supports `POST /api/authenticated/media` with body `{ mediaType, mediaTitle
     hdr: string;
     dimensions: string;
     watchHistory?: WatchHistory;
+    clipBaseURL?: string;        // preview clip address; see "Episode preview clips" below
   }>;
   navigation: {
     seasons: {
@@ -691,6 +692,38 @@ Also supports `POST /api/authenticated/media` with body `{ mediaType, mediaTitle
    → `episodes[]`, season poster, season overview.
 
 Client merges: season overview into `metadata.overview`, preserves show overview as `metadata.showOverview`.
+
+#### Episode preview clips (`episodes[].clipBaseURL`)
+
+The TV episode picker previews the episode whose card has the focus (`src/utils/episodePreview.ts`, `EpisodePreviewStage.tsx`). For that, each entry of `episodes` may carry `clipBaseURL`: the address of the episode's clip file, with `priority=low` already set.
+
+| Who makes the clip | `clipBaseURL` |
+|---|---|
+| The transcoder | `…/stream/<key>/clip.mp4?priority=low` |
+| The media processor, where there is no transcoder and an admin has turned Episode Previews on | `…/videoClip/tv/<show>/<season>/<episode>/clip.mp4?priority=low` |
+| Nobody | field left out: the client shows the episode's still and asks nobody |
+
+The client adds `start` and `end`, in whole seconds on the episode's own timeline and at most 120 s apart, and changes nothing else. It chooses the 15 seconds from the `watchHistory` and `duration` it already holds:
+
+| The episode, for this viewer | Window |
+|---|---|
+| In progress | the 15 s that end at the viewer's position (the first 15 s for a position under 15 s) |
+| Finished | 15 s from where the server's own clip of that length starts (a copy of `clipWindow`) |
+| Not started | 15 s to 30 s |
+
+The episode that is playing is never asked for.
+
+What the client relies on in the answer:
+
+- **One MP4** (SDR picture, stereo AAC sound) that plays while it is being sent. A clip that is still being made needs no `Content-Length` and no ranges.
+- **It ends on time.** The transcoder's clip begins at `start`; the media processor's may begin up to 5 s earlier. The client plays the file to its own end and never stops it after `end` minus `start` seconds.
+- **Closing the request stops the work.** The client closes it as soon as the focus leaves the card, and asks for nothing ahead.
+- **First picture within 4 s** of the request, or the client gives the clip up and keeps the still. It asks 0.3 s after the focus comes to rest on a card.
+- **A request is never repeated.** A clip that is being made is one plain `GET`: no `HEAD`, no `Range`. The clip's player is made to ask once (`retriesFailedLoads: false`, the app's expo-video patch). Left to itself the player (media3) repeats a refused request three more times within about 3 s before it reports anything, and goes on from a broken connection with a `Range`.
+- **A clip that is already made** comes with its length, and the player reads it as it reads any file: the `GET` is followed by range requests for the index at the file's end and then for the rest (three on the emulator, for a file with an `mfra` box: the last 16 bytes, the index, the rest).
+- **`429`** (no room): the client asks that server for no clip until the answer's `Retry-After` has passed (a number of seconds or a date), kept between 1 s and 5 min, or for 30 s when the header is missing or unreadable. A `429` that comes later than the 4 s limit is not heard: the client has closed the request by then, remembers nothing, and asks as usual at the next card.
+- **`400`, `404`, `422`, `501`** (and any other `4xx` but `408`): the client does not ask for that episode's clip again while the app runs.
+- **A connection that breaks off**: the part that arrived plays, then the still. Nothing is remembered, and the clip is asked for from its beginning the next time the focus rests on the card. A clip on screen that stands still for 2 s without breaking off is given up the same way.
 
 #### Episode-specific response (`episode` set)
 

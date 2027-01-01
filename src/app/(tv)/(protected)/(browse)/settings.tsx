@@ -11,6 +11,7 @@ import {
 } from "react-native";
 
 import { useCreditsAvailability } from "@/src/data/hooks/queries/useCreditsQueries";
+import { usePreviewPreferencesStore } from "@/src/stores/previewPreferencesStore";
 import { useQualityPreferencesStore } from "@/src/stores/qualityPreferencesStore";
 import { getPlatformClass } from "@/src/utils/deviceInfo";
 import { navigationHelper } from "@/src/utils/navigationHelper";
@@ -26,6 +27,10 @@ export default function SettingsPage() {
   );
   const setEnhancedAutoPlayback = useQualityPreferencesStore(
     (s) => s.setEnhancedAutoPlayback,
+  );
+  const episodePreviews = usePreviewPreferencesStore((s) => s.episodePreviews);
+  const setEpisodePreviews = usePreviewPreferencesStore(
+    (s) => s.setEpisodePreviews,
   );
 
   const qualityOptions = useMemo(
@@ -128,6 +133,31 @@ export default function SettingsPage() {
             </View>
             <Text style={styles.optionLabel}>
               {enhancedAutoPlayback ? "On" : "Off"}
+            </Text>
+          </Pressable>
+          {/* The episode picker's preview (EpisodePreviewStage). Off: the
+              picker is a row of cards over the episode, which plays on. */}
+          <Pressable
+            style={({ focused }) => [
+              styles.optionRow,
+              episodePreviews && styles.optionRowSelected,
+              focused && styles.optionRowFocused,
+            ]}
+            onPress={() => setEpisodePreviews(!episodePreviews)}
+            focusable
+            isTVSelectable
+            testID="settings-episode-previews"
+          >
+            <View style={styles.optionText}>
+              <Text style={styles.optionLabel}>Episode previews</Text>
+              <Text style={styles.optionDescription}>
+                Plays a short clip of an episode when you rest on it in the
+                player&apos;s episode list. The episode you are watching pauses
+                meanwhile.
+              </Text>
+            </View>
+            <Text style={styles.optionLabel}>
+              {episodePreviews ? "On" : "Off"}
             </Text>
           </Pressable>
         </TVFocusGuideView>
