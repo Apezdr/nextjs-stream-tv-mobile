@@ -45,6 +45,12 @@ One job failing does not stop the other. When a run is retried, a store that
 already took the build refuses it the second time (a used versionCode), which
 is the right answer.
 
+The run's page on expo.dev shows every job and its log. From the command line,
+`eas workflow:view <run id>` lists the three jobs of `store-release.yml` only.
+The Google Play and Amazon jobs belong to the called workflow: they are not
+listed, and `eas workflow:logs` answers "No logs found" for them (EAS CLI 18.4
+and 28.5, 2027-01-01).
+
 ### Inputs
 
 | Input | Default | Meaning |
@@ -183,6 +189,11 @@ So **one version needs a visit to the console**: see the next section.
 
 ## Amazon: the first version that goes up as an APK
 
+The app is past this stage: 1.1.1 (45) went live on Amazon as an APK on
+2026-12-30, and the next run submitted by itself (the first whole run, below).
+The section stays for a live file that is an app bundle again, which happens
+if a version is uploaded as a bundle in the console.
+
 While the live Amazon version is an app bundle, a real run cannot submit to
 Amazon. It does everything else and stops:
 
@@ -201,11 +212,12 @@ Then, in the Amazon developer console: open the app's upcoming version, answer
 Review**. The console allows both on a draft the API made: 1.1.1 (45) was
 finished this way (next section).
 
-Once that version is live, the live file is an APK. A replace keeps its device
-targeting and its DRM choice (Amazon's documentation says so; not yet seen
-here), so later runs submit by themselves. Until it is live, Amazon still
-holds the bundle as the live file. A dry run in the bundle state does steps 1
-to 3 and deletes the draft.
+Once that version is live, the live file is an APK. A replace keeps its DRM
+choice, so later runs submit by themselves: 1.2.0 (46) did. Amazon's
+documentation says a replace keeps the device targeting too; the job prints
+the targeting after a replace. Until the version is live, Amazon still holds
+the bundle as the live file. A dry run in the bundle state does steps 1 to 3
+and deletes the draft.
 
 ## The first real run (2026-12-29)
 
@@ -224,17 +236,37 @@ Build 1.1.1 (45) was submitted with
 - **The run shows as failed**, because the Amazon job ends that way when it
   leaves a draft. For this one version that is the expected result.
 
+## The first whole run (2027-01-01)
+
+`store-release.yml` was run for 1.2.0 from `main` (`1c3f559`), with release
+notes, on the `beta` track. All three jobs succeeded, 27 minutes from start to
+finish, and the run needed nothing done in either console.
+
+- **Version code: moved by the job**, from 45 to 46.
+- **Build: the `production_tv` bundle**, 1.2.0 (46), in about 24 minutes.
+- **Google Play: submitted by the job** to Open testing. EAS Submit reported
+  success.
+- **Amazon: submitted by the job.** The live file was the APK of 1.1.1 (45),
+  so this was the first replace on a live APK and the first commit. Afterwards
+  the console showed the version as **App Submission Under Review**, with
+  `app.apk`, version code 46, and **Allow Amazon to apply DRM?** still **No**:
+  the replace kept the DRM choice.
+
+Not looked at: the Amazon job's own log, and with it the device targeting the
+job prints after a replace. What is known of that job comes from its success
+and from the console.
+
 ## Not proven yet
 
-- A replace on a live version that is an APK, and a commit to Amazon. The
-  first release after 1.1.1 (45) is live on Amazon is the first test of both.
-- The build-and-submit workflow (`store-release.yml`) as a whole.
+- Device targeting after a replace. Amazon's documentation says it is kept;
+  the log that shows it was not read for 1.2.0 (46).
 - The Amazon script's other paths are tested against a stand-in built from
   Amazon's published endpoint list and corrected to what the rehearsals showed
   (`node --test scripts/release/amazon-submit.test.mjs`).
-- The versionCode step. It makes the two requests EAS CLI makes for
-  `autoIncrement`; they are not a documented API. If it fails, set the number
-  with `eas build:version:set -p android -e production_tv` and run with
+- The versionCode step worked for 1.2.0 (46), but it can stop working: it
+  makes the two requests EAS CLI makes for `autoIncrement`, and they are not a
+  documented API. If it fails, set the number with
+  `eas build:version:set -p android -e production_tv` and run with
   `-F bump_version_code=false`.
 
 ## Files
